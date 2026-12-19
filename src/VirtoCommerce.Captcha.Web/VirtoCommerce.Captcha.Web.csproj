@@ -1,0 +1,28 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <OutputType>Library</OutputType>
+    <IsPackable>false</IsPackable>
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
+    <SonarQubeTestProject>false</SonarQubeTestProject>
+    <NoWarn>1591;NU1608</NoWarn>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Remove="dist\**" />
+    <Content Remove="dist\**" />
+    <EmbeddedResource Remove="dist\**" />
+    <None Remove="dist\**" />
+  </ItemGroup>
+  <ItemGroup>
+    <Content Update="Localizations\**">
+      <CopyToPublishDirectory>Never</CopyToPublishDirectory>
+    </Content>
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\VirtoCommerce.Captcha.Core\VirtoCommerce.Captcha.Core.csproj" />
+    <ProjectReference Include="..\VirtoCommerce.Captcha.Data\VirtoCommerce.Captcha.Data.csproj" />
+    <ProjectReference Include="..\VirtoCommerce.Captcha.Data.MySql\VirtoCommerce.Captcha.Data.MySql.csproj" />
+    <ProjectReference Include="..\VirtoCommerce.Captcha.Data.PostgreSql\VirtoCommerce.Captcha.Data.PostgreSql.csproj" />
+    <ProjectReference Include="..\VirtoCommerce.Captcha.Data.SqlServer\VirtoCommerce.Captcha.Data.SqlServer.csproj" />
+  </ItemGroup>
+</Project>

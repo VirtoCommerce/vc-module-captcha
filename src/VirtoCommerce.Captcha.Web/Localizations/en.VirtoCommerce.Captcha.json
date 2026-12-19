@@ -1,0 +1,24 @@
+{
+  "captcha": {
+    "blades": {
+      "hello-world": {
+        "title": "Hello world blade"
+      }
+    }
+  },
+  "permissions": {
+    "captcha:access": "Open Captcha menu",
+    "captcha:create": "Create Captcha related data",
+    "captcha:read": "View Captcha related data",
+    "captcha:update": "Update Captcha related data",
+    "captcha:delete": "Delete Captcha related data"
+  },
+  "settings": {
+    "Captcha": {
+      "Enabled": {
+        "title": "Captcha Enabled",
+        "description": "Captcha Enabled setting"
+      }
+    }
+  }
+}
