@@ -4,13 +4,12 @@
   <version>3.1000.0</version>
   <version-tag></version-tag>
 
-  <platformVersion>3.1117.0</platformVersion>
+  <platformVersion>3.1119.0</platformVersion>
   <dependencies>
-    <!--<dependency id="VirtoCommerce.Core" version="3.1012.0" />-->
   </dependencies>
 
   <title>Virto Commerce Captcha</title>
-  <description>Virto Commerce Captcha</description>
+  <description>Captcha for anonymous sign-in, registration, password reset and e-mail operations: Cloudflare Turnstile, Google reCAPTCHA v3, hCaptcha; adaptive mode that asks only when activity looks automated.</description>
 
   <authors>
     <author>VirtoCommerce</author>
@@ -19,7 +18,7 @@
     <owner>Virto Commerce</owner>
   </owners>
 
-  <projectUrl>https://github.com/Virto Commerce/vc-module-captcha</projectUrl>
+  <projectUrl>https://github.com/VirtoCommerce/vc-module-captcha</projectUrl>
   <iconUrl>Modules/$(VirtoCommerce.Captcha)/Content/logo.png</iconUrl>
   <requireLicenseAcceptance>false</requireLicenseAcceptance>
 
@@ -28,6 +27,6 @@
 
   <releaseNotes>First version.</releaseNotes>
   <copyright>Copyright © 2026 Virto Commerce. All rights reserved</copyright>
-  <tags>extension module</tags>
+  <tags>security captcha turnstile recaptcha hcaptcha</tags>
   <useFullTypeNameInSwagger>false</useFullTypeNameInSwagger>
 </module>

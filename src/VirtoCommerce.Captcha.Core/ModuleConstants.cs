@@ -5,44 +5,211 @@ namespace VirtoCommerce.Captcha.Core;
 
 public static class ModuleConstants
 {
+    public const string ModuleId = "VirtoCommerce.Captcha";
+
     public static class Security
     {
         public static class Permissions
         {
-            public const string Access = "captcha:access";
-            public const string Create = "captcha:create";
-            public const string Read = "captcha:read";
-            public const string Update = "captcha:update";
-            public const string Delete = "captcha:delete";
+            /// <summary>
+            /// An authenticated caller with this permission (a BFF, an integration) runs protected operations without a token. Anonymous callers never skip the check.
+            /// </summary>
+            public const string Bypass = "captcha:bypass";
 
-            public static string[] AllPermissions { get; } =
-            [
-                Access,
-                Create,
-                Read,
-                Update,
-                Delete,
-            ];
+            /// <summary>
+            /// An authenticated caller with this permission (a BFF) may pass the buyer's address in the X-Buyer-IP header; it is ignored from anyone else.
+            /// </summary>
+            public const string ForwardBuyerIp = "captcha:buyer-ip:forward";
+
+            public static string[] AllPermissions { get; } = [Bypass, ForwardBuyerIp];
         }
     }
+
+    public static class Modes
+    {
+        public const string Inherit = "Inherit";
+        public const string Off = "Off";
+        public const string Report = "Report";
+        public const string Adaptive = "Adaptive";
+        public const string Always = "Always";
+    }
+
+    public static class Providers
+    {
+        public const string Turnstile = "Turnstile";
+        public const string ReCaptchaV3 = "ReCaptchaV3";
+        public const string HCaptcha = "HCaptcha";
+        public const string Simulator = "Simulator";
+
+        public static string[] All { get; } = [Turnstile, ReCaptchaV3, HCaptcha, Simulator];
+    }
+
+    public const string StoreSettingsType = "Store";
+
+    public const string BuyerIpHeaderName = "X-Buyer-IP";
 
     public static class Settings
     {
         public static class General
         {
-            public static SettingDescriptor CaptchaEnabled { get; } = new()
+            public static SettingDescriptor Mode { get; } = new()
             {
-                Name = "Captcha.Enabled",
+                Name = "Captcha.Mode",
                 GroupName = "Captcha|General",
-                ValueType = SettingValueType.Boolean,
-                DefaultValue = false,
+                ValueType = SettingValueType.ShortText,
+                AllowedValues = [Modes.Off, Modes.Report, Modes.Adaptive, Modes.Always],
+                DefaultValue = Modes.Off,
             };
 
-            public static IEnumerable<SettingDescriptor> AllGeneralSettings
+            public static SettingDescriptor Provider { get; } = new()
+            {
+                Name = "Captcha.Provider",
+                GroupName = "Captcha|General",
+                ValueType = SettingValueType.ShortText,
+                AllowedValues = [.. Providers.All],
+                DefaultValue = Providers.Turnstile,
+            };
+
+            public static SettingDescriptor SiteKey { get; } = new()
+            {
+                Name = "Captcha.SiteKey",
+                GroupName = "Captcha|General",
+                ValueType = SettingValueType.ShortText,
+                DefaultValue = string.Empty,
+            };
+
+            public static SettingDescriptor MinScore { get; } = new()
+            {
+                Name = "Captcha.MinScore",
+                GroupName = "Captcha|General",
+                ValueType = SettingValueType.Decimal,
+                DefaultValue = 0.5m,
+            };
+
+            public static SettingDescriptor ProtectedOperations { get; } = new()
+            {
+                Name = "Captcha.ProtectedOperations",
+                GroupName = "Captcha|General",
+                ValueType = SettingValueType.LongText,
+                DefaultValue = string.Join(", ", DefaultProtectedOperations),
+            };
+
+            public static IEnumerable<SettingDescriptor> AllSettings
             {
                 get
                 {
-                    yield return CaptchaEnabled;
+                    yield return Mode;
+                    yield return Provider;
+                    yield return SiteKey;
+                    yield return MinScore;
+                    yield return ProtectedOperations;
+                }
+            }
+        }
+
+        public static class Adaptive
+        {
+            public static SettingDescriptor WindowMinutes { get; } = new()
+            {
+                Name = "Captcha.Adaptive.WindowMinutes",
+                GroupName = "Captcha|Adaptive",
+                ValueType = SettingValueType.PositiveInteger,
+                DefaultValue = 15,
+            };
+
+            public static SettingDescriptor FailedSignInsPerAccount { get; } = new()
+            {
+                Name = "Captcha.Adaptive.FailedSignInsPerAccount",
+                GroupName = "Captcha|Adaptive",
+                ValueType = SettingValueType.PositiveInteger,
+                DefaultValue = 3,
+            };
+
+            public static SettingDescriptor FailedSignInsPerIp { get; } = new()
+            {
+                Name = "Captcha.Adaptive.FailedSignInsPerIp",
+                GroupName = "Captcha|Adaptive",
+                ValueType = SettingValueType.PositiveInteger,
+                DefaultValue = 10,
+            };
+
+            public static SettingDescriptor RequestsPerIp { get; } = new()
+            {
+                Name = "Captcha.Adaptive.RequestsPerIp",
+                GroupName = "Captcha|Adaptive",
+                ValueType = SettingValueType.PositiveInteger,
+                DefaultValue = 10,
+            };
+
+            public static SettingDescriptor MessagesPerAddress { get; } = new()
+            {
+                Name = "Captcha.Adaptive.MessagesPerAddress",
+                GroupName = "Captcha|Adaptive",
+                ValueType = SettingValueType.PositiveInteger,
+                DefaultValue = 3,
+            };
+
+            public static SettingDescriptor RequestsPerOperationPerHour { get; } = new()
+            {
+                Name = "Captcha.Adaptive.RequestsPerOperationPerHour",
+                GroupName = "Captcha|Adaptive",
+                ValueType = SettingValueType.PositiveInteger,
+                DefaultValue = 300,
+            };
+
+            public static IEnumerable<SettingDescriptor> AllSettings
+            {
+                get
+                {
+                    yield return WindowMinutes;
+                    yield return FailedSignInsPerAccount;
+                    yield return FailedSignInsPerIp;
+                    yield return RequestsPerIp;
+                    yield return MessagesPerAddress;
+                    yield return RequestsPerOperationPerHour;
+                }
+            }
+        }
+
+        /// <summary>
+        /// Settings a store can override. "Inherit" and an empty value take the global setting.
+        /// </summary>
+        public static class Store
+        {
+            public static SettingDescriptor Mode { get; } = new()
+            {
+                Name = "Captcha.Store.Mode",
+                GroupName = "Captcha",
+                ValueType = SettingValueType.ShortText,
+                // A store can only tighten the platform mode, so Off and Report are not offered
+                AllowedValues = [Modes.Inherit, Modes.Adaptive, Modes.Always],
+                DefaultValue = Modes.Inherit,
+            };
+
+            public static SettingDescriptor Provider { get; } = new()
+            {
+                Name = "Captcha.Store.Provider",
+                GroupName = "Captcha",
+                ValueType = SettingValueType.ShortText,
+                AllowedValues = [Modes.Inherit, .. Providers.All],
+                DefaultValue = Modes.Inherit,
+            };
+
+            public static SettingDescriptor SiteKey { get; } = new()
+            {
+                Name = "Captcha.Store.SiteKey",
+                GroupName = "Captcha",
+                ValueType = SettingValueType.ShortText,
+                DefaultValue = string.Empty,
+            };
+
+            public static IEnumerable<SettingDescriptor> AllSettings
+            {
+                get
+                {
+                    yield return Mode;
+                    yield return Provider;
+                    yield return SiteKey;
                 }
             }
         }
@@ -51,8 +218,34 @@ public static class ModuleConstants
         {
             get
             {
-                return General.AllGeneralSettings;
+                foreach (var setting in General.AllSettings)
+                {
+                    yield return setting;
+                }
+
+                foreach (var setting in Adaptive.AllSettings)
+                {
+                    yield return setting;
+                }
+
+                foreach (var setting in Store.AllSettings)
+                {
+                    yield return setting;
+                }
             }
         }
     }
+
+    /// <summary>
+    /// Operations protected out of the box: interactive sign-ins and the anonymous operations that create accounts or send e-mails.
+    /// </summary>
+    public static IReadOnlyList<string> DefaultProtectedOperations { get; } =
+    [
+        "sign-in:password",
+        "sign-in:back-office",
+        "request-password-reset",
+        "requestRegistration",
+        "sendPasswordResetEmail",
+        "sendVerifyEmail",
+    ];
 }
