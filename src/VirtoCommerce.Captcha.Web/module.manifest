@@ -1,10 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <module>
   <id>VirtoCommerce.Captcha</id>
-  <version>3.1000.0</version>
+  <version>3.1001.0</version>
   <version-tag></version-tag>
 
-  <platformVersion>3.1119.0</platformVersion>
+  <platformVersion>3.1126.0</platformVersion>
   <dependencies>
   </dependencies>
 
