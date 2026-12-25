@@ -4,7 +4,9 @@
     <SonarQubeTestProject>false</SonarQubeTestProject>
   </PropertyGroup>
   <ItemGroup>
+    <PackageReference Include="Altcha" Version="1.2.0" />
     <PackageReference Include="StackExchange.Redis" Version="3.4.5" />
+    <PackageReference Include="VirtoCommerce.Platform.Data" Version="3.1125.0-alpha.13531-vcst-7370" />
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\VirtoCommerce.Captcha.Core\VirtoCommerce.Captcha.Core.csproj" />

@@ -20,6 +20,7 @@ using VirtoCommerce.Platform.Core.Security;
 using VirtoCommerce.Platform.Core.Security.Captcha;
 using VirtoCommerce.Platform.Core.Security.SignInLog;
 using VirtoCommerce.Platform.Core.Settings;
+using VirtoCommerce.Platform.Core.Settings.Events;
 
 namespace VirtoCommerce.Captcha.Web;
 
@@ -39,6 +40,8 @@ public class Module : IModule, IHasConfiguration, IHasHostEnvironment
         serviceCollection.AddSingleton<ICaptchaProvider, TurnstileCaptchaProvider>();
         serviceCollection.AddSingleton<ICaptchaProvider, ReCaptchaV3CaptchaProvider>();
         serviceCollection.AddSingleton<ICaptchaProvider, HCaptchaCaptchaProvider>();
+        serviceCollection.AddSingleton<AltchaCaptchaProvider>();
+        serviceCollection.AddSingleton<ICaptchaProvider>(provider => provider.GetRequiredService<AltchaCaptchaProvider>());
         serviceCollection.AddSingleton<ICaptchaProvider, SimulatorCaptchaProvider>();
 
         serviceCollection.TryAddSingleton(TimeProvider.System);
@@ -49,7 +52,10 @@ public class Module : IModule, IHasConfiguration, IHasHostEnvironment
                 ? new RedisCaptchaCounterStore(redis)
                 : provider.GetRequiredService<MemoryCaptchaCounterStore>());
 
-        serviceCollection.AddSingleton<ICaptchaSettingsResolver, CaptchaSettingsResolver>();
+        serviceCollection.AddSingleton<CaptchaSettingsResolver>();
+        serviceCollection.AddSingleton<ICaptchaSettingsResolver>(provider => provider.GetRequiredService<CaptchaSettingsResolver>());
+        serviceCollection.AddSingleton<ICaptchaStoreLookup, CaptchaStoreLookup>();
+        serviceCollection.AddSingleton<CaptchaReadinessChecker>();
         serviceCollection.AddSingleton<IAdaptiveCaptchaPolicy, AdaptiveCaptchaPolicy>();
         serviceCollection.AddSingleton<IClientIpResolver, ClientIpResolver>();
         serviceCollection.AddSingleton<CaptchaMetrics>();
@@ -61,6 +67,7 @@ public class Module : IModule, IHasConfiguration, IHasHostEnvironment
         serviceCollection.AddSingleton<ICaptchaGuard, CaptchaGuard>();
 
         serviceCollection.AddTransient<SignInAttemptCaptchaHandler>();
+        serviceCollection.AddTransient<CaptchaSettingsChangeHandler>();
     }
 
     public void PostInitialize(IApplicationBuilder appBuilder)
@@ -76,6 +83,8 @@ public class Module : IModule, IHasConfiguration, IHasHostEnvironment
         permissionsRegistrar.RegisterPermissions(ModuleInfo.Id, "Captcha", ModuleConstants.Security.Permissions.AllPermissions);
 
         appBuilder.RegisterEventHandler<UserSignInAttemptEvent, SignInAttemptCaptchaHandler>();
+        appBuilder.RegisterEventHandler<ObjectSettingChangingEvent, CaptchaSettingsChangeHandler>();
+        appBuilder.RegisterEventHandler<ObjectSettingChangedEvent, CaptchaSettingsChangeHandler>();
 
         CheckConfiguration(serviceProvider);
     }
@@ -115,6 +124,31 @@ public class Module : IModule, IHasConfiguration, IHasHostEnvironment
         }
 
         CheckForwardedHeaders(logger);
+
+        if (options.Enabled)
+        {
+            CheckReadiness(serviceProvider, logger);
+        }
+    }
+
+    /// <summary>
+    /// The settings API refuses to turn captcha on without a working provider, but a mode can also come from configuration,
+    /// and a secret can disappear from it later.
+    /// </summary>
+    private static void CheckReadiness(IServiceProvider serviceProvider, ILogger logger)
+    {
+        try
+        {
+            var problems = serviceProvider.GetRequiredService<CaptchaReadinessChecker>().GetProblemsAsync().GetAwaiter().GetResult();
+            foreach (var problem in problems)
+            {
+                logger.LogError("Captcha is on, but its provider is not ready, so every request that needs a captcha is refused. {Problem}", problem);
+            }
+        }
+        catch (Exception ex)
+        {
+            logger.LogError(ex, "Captcha could not check its provider settings at startup");
+        }
     }
 
     private void CheckForwardedHeaders(ILogger logger)

@@ -9,13 +9,14 @@ namespace VirtoCommerce.Captcha.Data.Services;
 
 /// <summary>
 /// Asks for a captcha only when the activity looks automated. Each signal has its own threshold; any one is enough:
-/// failed sign-ins per account and per address, protected requests per address, messages to one e-mail address,
+/// failed sign-ins per account, per address and across all accounts, protected requests per address, messages to one e-mail address,
 /// a burst of one operation, and a rejected token from the address shortly before.
 /// </summary>
 public class AdaptiveCaptchaPolicy(ICaptchaCounterStore counters) : IAdaptiveCaptchaPolicy
 {
     public const string FailedSignInsPerAccountSignal = "failed-sign-ins-per-account";
     public const string FailedSignInsPerIpSignal = "failed-sign-ins-per-ip";
+    public const string FailedSignInsTotalSignal = "failed-sign-ins-total";
     public const string RequestsPerIpSignal = "requests-per-ip";
     public const string MessagesPerAddressSignal = "messages-per-address";
     public const string RequestsPerScopeSignal = "requests-per-scope";
@@ -34,6 +35,12 @@ public class AdaptiveCaptchaPolicy(ICaptchaCounterStore counters) : IAdaptiveCap
         if (!string.IsNullOrWhiteSpace(request.Subject))
         {
             await AddSubjectSignalAsync(signals, request, isSignIn, settings);
+        }
+
+        // One password tried on many accounts from many addresses stays under both limits above
+        if (isSignIn && await counters.GetAsync(CaptchaCounterKeys.FailedSignInsTotal) >= settings.FailedSignInsTotal)
+        {
+            signals.Add(FailedSignInsTotalSignal);
         }
 
         var scopeRequests = await counters.IncrementAsync(CaptchaCounterKeys.RequestsPerOperation(request.Operation), TimeSpan.FromHours(1));

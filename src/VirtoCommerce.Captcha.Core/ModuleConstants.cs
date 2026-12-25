@@ -39,9 +39,10 @@ public static class ModuleConstants
         public const string Turnstile = "Turnstile";
         public const string ReCaptchaV3 = "ReCaptchaV3";
         public const string HCaptcha = "HCaptcha";
+        public const string Altcha = "Altcha";
         public const string Simulator = "Simulator";
 
-        public static string[] All { get; } = [Turnstile, ReCaptchaV3, HCaptcha, Simulator];
+        public static string[] All { get; } = [Turnstile, ReCaptchaV3, HCaptcha, Altcha, Simulator];
     }
 
     public const string StoreSettingsType = "Store";
@@ -114,6 +115,8 @@ public static class ModuleConstants
             private const int DefaultWindowMinutes = 15;
             private const int DefaultFailedSignInsPerAccount = 3;
             private const int DefaultFailedSignInsPerIp = 10;
+            private const int DefaultFailedSignInsTotal = 100;
+            private const int DefaultFailedSignInsTotalPerIp = 5;
             private const int DefaultRequestsPerIp = 10;
             private const int DefaultMessagesPerAddress = 3;
             private const int DefaultRequestsPerOperationPerHour = 300;
@@ -140,6 +143,22 @@ public static class ModuleConstants
                 GroupName = "Captcha|Adaptive",
                 ValueType = SettingValueType.PositiveInteger,
                 DefaultValue = DefaultFailedSignInsPerIp,
+            };
+
+            public static SettingDescriptor FailedSignInsTotal { get; } = new()
+            {
+                Name = "Captcha.Adaptive.FailedSignInsTotal",
+                GroupName = "Captcha|Adaptive",
+                ValueType = SettingValueType.PositiveInteger,
+                DefaultValue = DefaultFailedSignInsTotal,
+            };
+
+            public static SettingDescriptor FailedSignInsTotalPerIp { get; } = new()
+            {
+                Name = "Captcha.Adaptive.FailedSignInsTotalPerIp",
+                GroupName = "Captcha|Adaptive",
+                ValueType = SettingValueType.PositiveInteger,
+                DefaultValue = DefaultFailedSignInsTotalPerIp,
             };
 
             public static SettingDescriptor RequestsPerIp { get; } = new()
@@ -173,6 +192,8 @@ public static class ModuleConstants
                     yield return WindowMinutes;
                     yield return FailedSignInsPerAccount;
                     yield return FailedSignInsPerIp;
+                    yield return FailedSignInsTotal;
+                    yield return FailedSignInsTotalPerIp;
                     yield return RequestsPerIp;
                     yield return MessagesPerAddress;
                     yield return RequestsPerOperationPerHour;

@@ -23,6 +23,8 @@ public class CaptchaOptions
 
     public CaptchaProviderOptions HCaptcha { get; set; } = new();
 
+    public AltchaOptions Altcha { get; set; } = new();
+
     public SimulatorOptions Simulator { get; set; } = new();
 
     /// <summary>
@@ -43,6 +45,7 @@ public class CaptchaOptions
             ModuleConstants.Providers.Turnstile => Turnstile,
             ModuleConstants.Providers.ReCaptchaV3 => ReCaptchaV3,
             ModuleConstants.Providers.HCaptcha => HCaptcha,
+            ModuleConstants.Providers.Altcha => Altcha,
             _ => null,
         };
     }
@@ -63,6 +66,34 @@ public class CaptchaProviderOptions
     /// Overrides the provider's siteverify address, for tests only.
     /// </summary>
     public string VerifyUrl { get; set; }
+}
+
+/// <summary>
+/// ALTCHA: the platform issues the tasks and checks them itself. SecretKey is the HMAC key that signs the tasks.
+/// </summary>
+public class AltchaOptions : CaptchaProviderOptions
+{
+    /// <summary>
+    /// A shorter key could be guessed from one issued task, and with it anyone could sign tasks of their own.
+    /// </summary>
+    public const int MinSecretKeyLength = 32;
+
+    /// <summary>
+    /// PBKDF2 iterations of one attempt. Higher makes each attempt dearer, for the browser and for the server that issues the task.
+    /// </summary>
+    public int Cost { get; set; } = 5000;
+
+    /// <summary>
+    /// The most attempts a task needs; the least is half of it. Higher makes a task longer for the browser only.
+    /// Browsers gain nothing from more threads here (Chrome on a desktop makes 400-800 attempts a second at the default cost),
+    /// so the default takes a desktop 1-2 seconds. ALTCHA's own advice of 10000 took 20 seconds.
+    /// </summary>
+    public int MaxAttempts { get; set; } = 1000;
+
+    /// <summary>
+    /// How long a task can be solved and used.
+    /// </summary>
+    public int LifetimeSeconds { get; set; } = 600;
 }
 
 public class SimulatorOptions

@@ -14,23 +14,29 @@ public class CaptchaSettingsResolver(ISettingsManager settingsManager) : ICaptch
 {
     private static readonly char[] _separators = [',', ';', ' ', '\n', '\r', '\t'];
 
-    public async Task<CaptchaSettings> ResolveAsync(string scopeType, string scopeId)
+    public Task<CaptchaSettings> ResolveAsync(string scopeType, string scopeId) => ResolveAsync(scopeType, scopeId, []);
+
+    /// <summary>
+    /// The settings as they will be once <paramref name="pending"/> is saved. A pending entry without a value resets the setting to its default.
+    /// </summary>
+    public async Task<CaptchaSettings> ResolveAsync(string scopeType, string scopeId, IReadOnlyCollection<ObjectSettingEntry> pending)
     {
-        var global = (await settingsManager.GetObjectSettingsAsync(
-            Settings.General.AllGeneralSettings.Concat(Settings.Adaptive.AllAdaptiveSettings).Select(x => x.Name))).ToDictionary(x => x.Name, StringComparer.OrdinalIgnoreCase);
+        var global = await LoadAsync(Settings.General.AllGeneralSettings.Concat(Settings.Adaptive.AllAdaptiveSettings), null, null, pending);
 
         var result = new CaptchaSettings
         {
             Mode = GetString(global, Settings.General.Mode),
             Provider = GetString(global, Settings.General.Provider),
             SiteKey = GetString(global, Settings.General.SiteKey),
-            MinScore = Convert.ToDecimal(GetValue(global, Settings.General.MinScore), CultureInfo.InvariantCulture),
+            MinScore = Convert.ToDecimal(global[Settings.General.MinScore.Name], CultureInfo.InvariantCulture),
             ProtectedOperations = ParseOperations(GetString(global, Settings.General.ProtectedOperations)),
             Adaptive = new AdaptiveCaptchaSettings
             {
                 Window = TimeSpan.FromMinutes(GetInt(global, Settings.Adaptive.WindowMinutes)),
                 FailedSignInsPerAccount = GetInt(global, Settings.Adaptive.FailedSignInsPerAccount),
                 FailedSignInsPerIp = GetInt(global, Settings.Adaptive.FailedSignInsPerIp),
+                FailedSignInsTotal = GetInt(global, Settings.Adaptive.FailedSignInsTotal),
+                FailedSignInsTotalPerIp = GetInt(global, Settings.Adaptive.FailedSignInsTotalPerIp),
                 RequestsPerIp = GetInt(global, Settings.Adaptive.RequestsPerIp),
                 MessagesPerAddress = GetInt(global, Settings.Adaptive.MessagesPerAddress),
                 RequestsPerOperationPerHour = GetInt(global, Settings.Adaptive.RequestsPerOperationPerHour),
@@ -40,8 +46,7 @@ public class CaptchaSettingsResolver(ISettingsManager settingsManager) : ICaptch
         if (string.Equals(scopeType, StoreSettingsType, StringComparison.OrdinalIgnoreCase) && !string.IsNullOrEmpty(scopeId))
         {
             // An unknown store has no values of its own: every setting reads as its default ("Inherit" or empty), so the global settings apply
-            var store = (await settingsManager.GetObjectSettingsAsync(Settings.Store.AllStoreSettings.Select(x => x.Name), StoreSettingsType, scopeId))
-                .ToDictionary(x => x.Name, StringComparer.OrdinalIgnoreCase);
+            var store = await LoadAsync(Settings.Store.AllStoreSettings, StoreSettingsType, scopeId, pending);
 
             // A store can only make the check stricter: the caller names the store, so a looser store mode would be a way around the global one
             result.Mode = Strictest(result.Mode, GetString(store, Settings.Store.Mode));
@@ -73,21 +78,38 @@ public class CaptchaSettingsResolver(ISettingsManager settingsManager) : ICaptch
             : storeValue.Trim();
     }
 
-    private static object GetValue(IDictionary<string, ObjectSettingEntry> entries, SettingDescriptor descriptor)
+    private async Task<Dictionary<string, object>> LoadAsync(IEnumerable<SettingDescriptor> descriptors, string objectType, string objectId, IReadOnlyCollection<ObjectSettingEntry> pending)
     {
-        // The entry's default can come from configuration (VirtoCommerce:Settings:Override:DefaultValue), so it goes before the one in code
-        var entry = entries.TryGetValue(descriptor.Name, out var value) ? value : null;
-        return entry?.Value ?? entry?.DefaultValue ?? descriptor.DefaultValue;
+        var settings = descriptors.ToList();
+        var entries = (await settingsManager.GetObjectSettingsAsync(settings.Select(x => x.Name), objectType, objectId))
+            .ToDictionary(x => x.Name, StringComparer.OrdinalIgnoreCase);
+
+        return settings.ToDictionary(x => x.Name, descriptor =>
+        {
+            var entry = entries.GetValueOrDefault(descriptor.Name);
+            // A value forced by configuration stays whatever is saved
+            var change = entry?.IsReadOnly == true ? null : pending.LastOrDefault(x => IsFor(x, descriptor.Name, objectType, objectId));
+
+            // The entry's default can come from configuration (VirtoCommerce:Settings:Override:DefaultValue), so it goes before the one in code
+            return (change ?? entry)?.Value ?? entry?.DefaultValue ?? descriptor.DefaultValue;
+        }, StringComparer.OrdinalIgnoreCase);
     }
 
-    private static string GetString(IDictionary<string, ObjectSettingEntry> entries, SettingDescriptor descriptor)
+    private static bool IsFor(ObjectSettingEntry entry, string name, string objectType, string objectId)
     {
-        return GetValue(entries, descriptor)?.ToString()?.Trim();
+        return string.Equals(entry.Name, name, StringComparison.OrdinalIgnoreCase) &&
+               string.Equals(entry.ObjectType ?? string.Empty, objectType ?? string.Empty, StringComparison.OrdinalIgnoreCase) &&
+               string.Equals(entry.ObjectId ?? string.Empty, objectId ?? string.Empty, StringComparison.OrdinalIgnoreCase);
     }
 
-    private static int GetInt(IDictionary<string, ObjectSettingEntry> entries, SettingDescriptor descriptor)
+    private static string GetString(Dictionary<string, object> values, SettingDescriptor descriptor)
     {
-        var value = Convert.ToInt32(GetValue(entries, descriptor), CultureInfo.InvariantCulture);
+        return values[descriptor.Name]?.ToString()?.Trim();
+    }
+
+    private static int GetInt(Dictionary<string, object> values, SettingDescriptor descriptor)
+    {
+        var value = Convert.ToInt32(values[descriptor.Name], CultureInfo.InvariantCulture);
         return value > 0 ? value : Convert.ToInt32(descriptor.DefaultValue, CultureInfo.InvariantCulture);
     }
 }

@@ -29,6 +29,16 @@ public class AdaptiveCaptchaSettings
 
     public int FailedSignInsPerIp { get; set; } = 10;
 
+    /// <summary>
+    /// Failed sign-ins to any accounts from any addresses, after which every sign-in needs a captcha.
+    /// </summary>
+    public int FailedSignInsTotal { get; set; } = 100;
+
+    /// <summary>
+    /// How many failures of one address count towards <see cref="FailedSignInsTotal"/>, so one client cannot turn the captcha on for everyone.
+    /// </summary>
+    public int FailedSignInsTotalPerIp { get; set; } = 5;
+
     public int RequestsPerIp { get; set; } = 10;
 
     public int MessagesPerAddress { get; set; } = 3;

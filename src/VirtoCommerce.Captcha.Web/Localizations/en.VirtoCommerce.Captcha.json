@@ -17,17 +17,18 @@
       },
       "Provider": {
         "title": "Provider",
-        "description": "The captcha service. Its secret key is set in the application settings (Captcha:<Provider>:SecretKey), never here. Simulator is a test provider for local runs and is refused unless Captcha:Simulator:Enabled is set.",
+        "description": "The captcha service. Its secret key is set in the application settings (Captcha:<Provider>:SecretKey), never here; without it a mode other than Off cannot be saved. ALTCHA runs on this platform with no third-party service: it makes mass requests expensive but does not tell a person from a bot. Simulator is a test provider for local runs and needs Captcha:Simulator:Enabled.",
         "allowedValues": {
           "Turnstile": "Cloudflare Turnstile",
           "ReCaptchaV3": "Google reCAPTCHA v3",
           "HCaptcha": "hCaptcha",
+          "Altcha": "ALTCHA (self-hosted)",
           "Simulator": "Simulator (tests only)"
         }
       },
       "SiteKey": {
         "title": "Site key",
-        "description": "The public key of the provider's widget, from the provider's dashboard."
+        "description": "The public key of the provider's widget, from the provider's dashboard. ALTCHA does not need one."
       },
       "MinScore": {
         "title": "Minimum score",
@@ -49,6 +50,14 @@
         "FailedSignInsPerIp": {
           "title": "Failed sign-ins per IP address",
           "description": "After this many failed sign-ins from one address in the window, sign-ins from it need a captcha."
+        },
+        "FailedSignInsTotal": {
+          "title": "Failed sign-ins in total",
+          "description": "After this many failed sign-ins to any accounts from any addresses in the window, every sign-in needs a captcha until the window ends. Catches one password tried on many accounts from many addresses."
+        },
+        "FailedSignInsTotalPerIp": {
+          "title": "Failed sign-ins in total: limit per IP address",
+          "description": "At most this many failures from one address count towards the total, so a single client cannot turn the captcha on for everyone."
         },
         "RequestsPerIp": {
           "title": "Protected requests per IP address",
@@ -81,6 +90,7 @@
             "Turnstile": "Cloudflare Turnstile",
             "ReCaptchaV3": "Google reCAPTCHA v3",
             "HCaptcha": "hCaptcha",
+            "Altcha": "ALTCHA (self-hosted)",
             "Simulator": "Simulator (tests only)"
           }
         },

@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 
 namespace VirtoCommerce.Captcha.Core.Models;
@@ -22,6 +23,16 @@ public class CaptchaVerification
     public string Action { get; set; }
 
     public string Hostname { get; set; }
+
+    /// <summary>
+    /// What identifies the token when its text does not: one solved ALTCHA task can be written in many ways. Null: the text identifies it.
+    /// </summary>
+    public string TokenId { get; set; }
+
+    /// <summary>
+    /// How long the token stays valid from now, when the provider knows it; the used token is remembered at least that long.
+    /// </summary>
+    public TimeSpan? TokenLifetime { get; set; }
 
     public IList<string> ErrorCodes { get; set; } = [];
 

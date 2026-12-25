@@ -56,12 +56,20 @@ public class CaptchaTokenVerifier(
             return (status, message);
         }
 
-        if (usedTokenKey != null && await counters.IncrementAsync(usedTokenKey, _usedTokenLifetime) > 1)
+        if (usedTokenKey != null && !await TryUseAsync(verificationRequest.Token, verification))
         {
             return (CaptchaCheckStatus.Invalid, UsedTokenMessage);
         }
 
         return (CaptchaCheckStatus.Passed, null);
+    }
+
+    private async Task<bool> TryUseAsync(string token, CaptchaVerification verification)
+    {
+        var key = CaptchaCounterKeys.UsedToken(string.IsNullOrEmpty(verification.TokenId) ? token : verification.TokenId);
+        var lifetime = verification.TokenLifetime > _usedTokenLifetime ? verification.TokenLifetime.Value : _usedTokenLifetime;
+
+        return await counters.IncrementAsync(key, lifetime) == 1;
     }
 
     private ICaptchaProvider FindProvider(string name)
@@ -112,7 +120,7 @@ public class CaptchaTokenVerifier(
     // A token is bound to the operation it was issued for. Test secrets return no action, so the check is skipped only for them
     private static bool IsIssuedFor(string action, ICaptchaProvider provider, CaptchaVerification verification, bool isTestSecret)
     {
-        var actionRequired = provider.Name is ModuleConstants.Providers.Turnstile or ModuleConstants.Providers.ReCaptchaV3 && !isTestSecret;
+        var actionRequired = provider.Name is ModuleConstants.Providers.Turnstile or ModuleConstants.Providers.ReCaptchaV3 or ModuleConstants.Providers.Altcha && !isTestSecret;
         if (!actionRequired && string.IsNullOrEmpty(verification.Action))
         {
             return true;

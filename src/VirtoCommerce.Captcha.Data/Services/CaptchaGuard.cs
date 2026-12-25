@@ -115,7 +115,7 @@ public class CaptchaGuard(
         var result = new CaptchaCheckResult
         {
             Provider = settings.Provider,
-            SiteKey = settings.Provider == ModuleConstants.Providers.Simulator ? SimulatorCaptchaProvider.SiteKey : settings.SiteKey,
+            SiteKey = GetSiteKey(request, settings),
             Action = ToProviderAction(request.Operation),
         };
 
@@ -149,6 +149,16 @@ public class CaptchaGuard(
         }
 
         return result;
+    }
+
+    private string GetSiteKey(CaptchaRequest request, CaptchaSettings settings)
+    {
+        return settings.Provider switch
+        {
+            ModuleConstants.Providers.Simulator => SimulatorCaptchaProvider.SiteKey,
+            ModuleConstants.Providers.Altcha => AltchaSiteKey.Create(options.Value, request.ScopeType, request.ScopeId),
+            _ => settings.SiteKey,
+        };
     }
 
     private string GetToken(CaptchaRequest request)

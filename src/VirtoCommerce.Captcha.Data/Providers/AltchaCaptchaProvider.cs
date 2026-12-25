@@ -1,0 +1,137 @@
+using System;
+using System.Collections.Generic;
+using System.Security.Cryptography;
+using System.Text.Json;
+using System.Threading;
+using System.Threading.Tasks;
+using Altcha;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
+using VirtoCommerce.Captcha.Core;
+using VirtoCommerce.Captcha.Core.Models;
+using VirtoCommerce.Captcha.Core.Services;
+
+namespace VirtoCommerce.Captcha.Data.Providers;
+
+/// <summary>
+/// ALTCHA (https://altcha.org), proof of work without a third-party service: the platform issues a signed task, the browser solves it,
+/// and the platform checks the signature and the answer. The task is bound to one operation and works for a limited time.
+/// It makes mass requests expensive but does not tell a person from a bot.
+/// </summary>
+public class AltchaCaptchaProvider(IOptions<CaptchaOptions> options, TimeProvider timeProvider, ILogger<AltchaCaptchaProvider> logger) : ICaptchaProvider
+{
+    private const string Algorithm = "PBKDF2/SHA-256";
+    private const string ActionKey = "action";
+
+    // A solved task takes about 700 characters
+    private const int MaxTokenLength = 4096;
+
+    public string Name => ModuleConstants.Providers.Altcha;
+
+    public bool HasScore => false;
+
+    /// <summary>
+    /// A new task for the operation as JSON for the widget, or null when ALTCHA has no usable key.
+    /// </summary>
+    public string CreateTask(string siteKey, string action)
+    {
+        var secretKey = options.Value.GetProviderOptions(Name, AltchaSiteKey.GetStoreId(siteKey))?.SecretKey;
+        if (!IsUsable(secretKey))
+        {
+            return null;
+        }
+
+        var settings = options.Value.Altcha;
+        var maxAttempts = Math.Max(2, settings.MaxAttempts);
+        var challenge = AltchaPow.CreateChallenge(new CreateChallengeOptions
+        {
+            Algorithm = Algorithm,
+            Cost = Math.Max(1, settings.Cost),
+            // The answer is chosen here, so the work has a known upper limit instead of an unlucky browser searching for minutes
+            Counter = RandomNumberGenerator.GetInt32(maxAttempts / 2, maxAttempts),
+            ExpiresAt = timeProvider.GetUtcNow().AddSeconds(Math.Max(1, settings.LifetimeSeconds)),
+            Data = new Dictionary<string, object> { [ActionKey] = action },
+            HmacSignatureSecret = secretKey,
+            HmacKeySignatureSecret = AltchaSecrets.DeriveHmacKeySecret(secretKey),
+        });
+
+        return JsonSerializer.Serialize(challenge, AltchaJson.SerializerOptions);
+    }
+
+    public Task<CaptchaVerification> VerifyAsync(CaptchaVerificationRequest request, CancellationToken cancellationToken)
+    {
+        return Task.FromResult(Verify(request));
+    }
+
+    private CaptchaVerification Verify(CaptchaVerificationRequest request)
+    {
+        if (!IsUsable(request.SecretKey))
+        {
+            logger.LogError("Captcha provider Altcha has no key of at least {Length} characters. Set Captcha:Altcha:SecretKey in the application settings.", AltchaOptions.MinSecretKeyLength);
+            return CaptchaVerification.ProviderUnavailable("missing-input-secret");
+        }
+
+        var payload = Parse(request.Token);
+        if (payload?.Challenge?.Parameters == null || payload.Solution == null || string.IsNullOrEmpty(payload.Challenge.Signature))
+        {
+            return CaptchaVerification.Failed("invalid-input-response");
+        }
+
+        VerifySolutionResult result;
+        try
+        {
+            result = AltchaPow.VerifySolution(new VerifySolutionOptions
+            {
+                Challenge = payload.Challenge,
+                Solution = payload.Solution,
+                HmacSignatureSecret = request.SecretKey,
+                HmacKeySignatureSecret = AltchaSecrets.DeriveHmacKeySecret(request.SecretKey),
+            });
+        }
+        catch (AltchaException)
+        {
+            // Made-up parameters
+            return CaptchaVerification.Failed("invalid-input-response");
+        }
+
+        if (!result.Verified)
+        {
+            return CaptchaVerification.Failed(result.Expired ? "timeout-or-duplicate" : "invalid-input-response");
+        }
+
+        var parameters = payload.Challenge.Parameters;
+        // Every task of ours has an expiry and an action
+        if (parameters.ExpiresAt == null || parameters.Data == null || !parameters.Data.TryGetValue(ActionKey, out var action) || action.ValueKind != JsonValueKind.String)
+        {
+            return CaptchaVerification.Failed("invalid-input-response");
+        }
+
+        return new CaptchaVerification
+        {
+            Success = true,
+            Action = action.GetString(),
+            // The same answer can be written in many ways, the signed nonce cannot
+            TokenId = $"{Name}:{parameters.Nonce.ToLowerInvariant()}",
+            TokenLifetime = DateTimeOffset.UnixEpoch.AddSeconds(parameters.ExpiresAt.Value + 1) - timeProvider.GetUtcNow(),
+        };
+    }
+
+    private static Payload Parse(string token)
+    {
+        if (string.IsNullOrEmpty(token) || token.Length > MaxTokenLength)
+        {
+            return null;
+        }
+
+        try
+        {
+            return JsonSerializer.Deserialize<Payload>(Convert.FromBase64String(token), AltchaJson.SerializerOptions);
+        }
+        catch (Exception ex) when (ex is FormatException or JsonException)
+        {
+            return null;
+        }
+    }
+
+    private static bool IsUsable(string secretKey) => secretKey?.Length >= AltchaOptions.MinSecretKeyLength;
+}

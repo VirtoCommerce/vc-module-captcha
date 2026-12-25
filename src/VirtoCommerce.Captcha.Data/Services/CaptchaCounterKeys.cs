@@ -19,6 +19,11 @@ public static class CaptchaCounterKeys
 
     public static string FailedSignInsPerIp(string ip) => $"fail:ip:{NormalizeIp(ip)}";
 
+    /// <summary>
+    /// Failures to any account from any address.
+    /// </summary>
+    public const string FailedSignInsTotal = "fail:total";
+
     public static string RequestsPerIp(string ip) => $"req:ip:{NormalizeIp(ip)}";
 
     public static string MessagesPerAddress(string operation, string subject) => $"msg:{operation}:{Hash(subject)}";
