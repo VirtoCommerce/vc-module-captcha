@@ -35,7 +35,7 @@
       },
       "ProtectedOperations": {
         "title": "Protected operations",
-        "description": "Operations that ask for a captcha, separated by commas: sign-in:<grant type> for /connect/token, sign-in:back-office, request-password-reset, and GraphQL fields such as requestRegistration, sendPasswordResetEmail, sendVerifyEmail."
+        "description": "Operations that ask for a captcha, separated by commas: sign-in:<grant type> for /connect/token, sign-in:back-office, request-otp-code, request-password-reset, and GraphQL fields such as requestRegistration, sendPasswordResetEmail, sendVerifyEmail."
       },
       "Adaptive": {
         "WindowMinutes": {

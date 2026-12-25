@@ -247,11 +247,14 @@ public static class ModuleConstants
 
     /// <summary>
     /// Operations protected out of the box: interactive sign-ins and the anonymous operations that create accounts or send e-mails.
+    /// The second sign-in step ("sign-in:mfa") is not here: it needs a token issued after a correct password and has its own attempt limits.
     /// </summary>
     public static IReadOnlyList<string> DefaultProtectedOperations { get; } =
     [
         "sign-in:password",
+        "sign-in:otp_email",
         "sign-in:back-office",
+        "request-otp-code",
         "request-password-reset",
         "requestRegistration",
         "sendPasswordResetEmail",
