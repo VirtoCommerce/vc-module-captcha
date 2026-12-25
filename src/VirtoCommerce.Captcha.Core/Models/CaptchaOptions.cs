@@ -32,11 +32,8 @@ public class CaptchaOptions
 
     public CaptchaProviderOptions GetProviderOptions(string provider, string storeId = null)
     {
-        if (!string.IsNullOrEmpty(storeId) &&
-            Stores.TryGetValue(storeId, out var storeProviders) &&
-            storeProviders != null &&
-            storeProviders.TryGetValue(provider, out var storeOptions) &&
-            !string.IsNullOrEmpty(storeOptions?.SecretKey))
+        var storeOptions = GetStoreProviderOptions(provider, storeId);
+        if (!string.IsNullOrEmpty(storeOptions?.SecretKey))
         {
             return storeOptions;
         }
@@ -48,6 +45,13 @@ public class CaptchaOptions
             ModuleConstants.Providers.HCaptcha => HCaptcha,
             _ => null,
         };
+    }
+
+    private CaptchaProviderOptions GetStoreProviderOptions(string provider, string storeId)
+    {
+        return !string.IsNullOrEmpty(storeId) && Stores.TryGetValue(storeId, out var storeProviders)
+            ? storeProviders?.GetValueOrDefault(provider)
+            : null;
     }
 }
 

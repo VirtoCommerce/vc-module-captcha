@@ -9,6 +9,12 @@ namespace VirtoCommerce.Captcha.Data.Services;
 /// </summary>
 public static class CaptchaCounterKeys
 {
+    // The first 8 bytes of an IPv6 address are its /64 network
+    private const int Ipv6NetworkBytes = 8;
+
+    // Half of SHA-256 is enough to tell counters apart and keeps the keys short
+    private const int KeyHashBytes = 16;
+
     public static string FailedSignInsPerAccount(string subject) => $"fail:acct:{Hash(subject)}";
 
     public static string FailedSignInsPerIp(string ip) => $"fail:ip:{NormalizeIp(ip)}";
@@ -44,7 +50,7 @@ public static class CaptchaCounterKeys
         }
 
         var bytes = address.GetAddressBytes();
-        Array.Clear(bytes, 8, 8);
+        bytes.AsSpan(Ipv6NetworkBytes).Clear();
         return new System.Net.IPAddress(bytes) + "/64";
     }
 
@@ -58,6 +64,6 @@ public static class CaptchaCounterKeys
     private static string HashExact(string value)
     {
         var bytes = SHA256.HashData(Encoding.UTF8.GetBytes(value ?? string.Empty));
-        return Convert.ToHexString(bytes, 0, 16);
+        return Convert.ToHexString(bytes, 0, KeyHashBytes);
     }
 }

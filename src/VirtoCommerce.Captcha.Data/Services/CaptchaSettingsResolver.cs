@@ -17,7 +17,7 @@ public class CaptchaSettingsResolver(ISettingsManager settingsManager) : ICaptch
     public async Task<CaptchaSettings> ResolveAsync(string scopeType, string scopeId)
     {
         var global = (await settingsManager.GetObjectSettingsAsync(
-            Settings.General.AllSettings.Concat(Settings.Adaptive.AllSettings).Select(x => x.Name))).ToDictionary(x => x.Name, StringComparer.OrdinalIgnoreCase);
+            Settings.General.AllGeneralSettings.Concat(Settings.Adaptive.AllAdaptiveSettings).Select(x => x.Name))).ToDictionary(x => x.Name, StringComparer.OrdinalIgnoreCase);
 
         var result = new CaptchaSettings
         {
@@ -40,7 +40,7 @@ public class CaptchaSettingsResolver(ISettingsManager settingsManager) : ICaptch
         if (string.Equals(scopeType, StoreSettingsType, StringComparison.OrdinalIgnoreCase) && !string.IsNullOrEmpty(scopeId))
         {
             // An unknown store has no values of its own: every setting reads as its default ("Inherit" or empty), so the global settings apply
-            var store = (await settingsManager.GetObjectSettingsAsync(Settings.Store.AllSettings.Select(x => x.Name), StoreSettingsType, scopeId))
+            var store = (await settingsManager.GetObjectSettingsAsync(Settings.Store.AllStoreSettings.Select(x => x.Name), StoreSettingsType, scopeId))
                 .ToDictionary(x => x.Name, StringComparer.OrdinalIgnoreCase);
 
             // A store can only make the check stricter: the caller names the store, so a looser store mode would be a way around the global one

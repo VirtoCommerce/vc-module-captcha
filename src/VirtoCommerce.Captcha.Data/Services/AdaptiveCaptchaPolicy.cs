@@ -28,42 +28,12 @@ public class AdaptiveCaptchaPolicy(ICaptchaCounterStore counters) : IAdaptiveCap
 
         if (!string.IsNullOrEmpty(clientIp))
         {
-            var requests = await counters.IncrementAsync(CaptchaCounterKeys.RequestsPerIp(clientIp), settings.Window);
-            if (requests > settings.RequestsPerIp)
-            {
-                signals.Add(RequestsPerIpSignal);
-            }
-
-            if (await counters.GetAsync(CaptchaCounterKeys.InvalidTokenFromIp(clientIp)) > 0)
-            {
-                signals.Add(InvalidTokenSignal);
-            }
-
-            if (isSignIn && await counters.GetAsync(CaptchaCounterKeys.FailedSignInsPerIp(clientIp)) >= settings.FailedSignInsPerIp)
-            {
-                signals.Add(FailedSignInsPerIpSignal);
-            }
+            await AddIpSignalsAsync(signals, clientIp, isSignIn, settings);
         }
 
         if (!string.IsNullOrWhiteSpace(request.Subject))
         {
-            if (isSignIn)
-            {
-                // Failures are counted by the sign-in event handler; a success resets the count
-                if (await counters.GetAsync(CaptchaCounterKeys.FailedSignInsPerAccount(request.Subject)) >= settings.FailedSignInsPerAccount)
-                {
-                    signals.Add(FailedSignInsPerAccountSignal);
-                }
-            }
-            else
-            {
-                // Registration, password reset and verification send e-mails: limit them per address whatever the client's IP is
-                var messages = await counters.IncrementAsync(CaptchaCounterKeys.MessagesPerAddress(request.Operation, request.Subject), settings.Window);
-                if (messages > settings.MessagesPerAddress)
-                {
-                    signals.Add(MessagesPerAddressSignal);
-                }
-            }
+            await AddSubjectSignalAsync(signals, request, isSignIn, settings);
         }
 
         var scopeRequests = await counters.IncrementAsync(CaptchaCounterKeys.RequestsPerOperation(request.Operation), TimeSpan.FromHours(1));
@@ -80,5 +50,45 @@ public class AdaptiveCaptchaPolicy(ICaptchaCounterStore counters) : IAdaptiveCap
         return string.IsNullOrEmpty(clientIp)
             ? Task.CompletedTask
             : counters.IncrementAsync(CaptchaCounterKeys.InvalidTokenFromIp(clientIp), settings.Window);
+    }
+
+    private async Task AddIpSignalsAsync(List<string> signals, string clientIp, bool isSignIn, AdaptiveCaptchaSettings settings)
+    {
+        var requests = await counters.IncrementAsync(CaptchaCounterKeys.RequestsPerIp(clientIp), settings.Window);
+        if (requests > settings.RequestsPerIp)
+        {
+            signals.Add(RequestsPerIpSignal);
+        }
+
+        if (await counters.GetAsync(CaptchaCounterKeys.InvalidTokenFromIp(clientIp)) > 0)
+        {
+            signals.Add(InvalidTokenSignal);
+        }
+
+        if (isSignIn && await counters.GetAsync(CaptchaCounterKeys.FailedSignInsPerIp(clientIp)) >= settings.FailedSignInsPerIp)
+        {
+            signals.Add(FailedSignInsPerIpSignal);
+        }
+    }
+
+    private async Task AddSubjectSignalAsync(List<string> signals, CaptchaRequest request, bool isSignIn, AdaptiveCaptchaSettings settings)
+    {
+        if (isSignIn)
+        {
+            // Failures are counted by the sign-in event handler; a success resets the count
+            if (await counters.GetAsync(CaptchaCounterKeys.FailedSignInsPerAccount(request.Subject)) >= settings.FailedSignInsPerAccount)
+            {
+                signals.Add(FailedSignInsPerAccountSignal);
+            }
+
+            return;
+        }
+
+        // Registration, password reset and verification send e-mails: limit them per address whatever the client's IP is
+        var messages = await counters.IncrementAsync(CaptchaCounterKeys.MessagesPerAddress(request.Operation, request.Subject), settings.Window);
+        if (messages > settings.MessagesPerAddress)
+        {
+            signals.Add(MessagesPerAddressSignal);
+        }
     }
 }

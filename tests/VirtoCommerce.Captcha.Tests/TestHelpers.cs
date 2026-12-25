@@ -55,13 +55,11 @@ internal sealed class GuardFixture
         return new CaptchaGuard(
             resolver.Object,
             new AdaptiveCaptchaPolicy(counters),
-            Providers,
-            counters,
+            new CaptchaTokenVerifier(Providers, counters, Microsoft.Extensions.Options.Options.Create(Options), NullLogger<CaptchaTokenVerifier>.Instance),
             new ClientIpResolver(),
             new HttpContextAccessor { HttpContext = HttpContext },
             Microsoft.Extensions.Options.Options.Create(Options),
-            new CaptchaMetrics(new TestMeterFactory()),
-            NullLogger<CaptchaGuard>.Instance);
+            new CaptchaDecisionLog(new CaptchaMetrics(new TestMeterFactory()), NullLogger<CaptchaGuard>.Instance));
     }
 }
 

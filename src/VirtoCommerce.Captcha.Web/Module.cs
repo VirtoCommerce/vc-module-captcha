@@ -53,6 +53,8 @@ public class Module : IModule, IHasConfiguration, IHasHostEnvironment
         serviceCollection.AddSingleton<IAdaptiveCaptchaPolicy, AdaptiveCaptchaPolicy>();
         serviceCollection.AddSingleton<IClientIpResolver, ClientIpResolver>();
         serviceCollection.AddSingleton<CaptchaMetrics>();
+        serviceCollection.AddSingleton<CaptchaDecisionLog>();
+        serviceCollection.AddSingleton<CaptchaTokenVerifier>();
         serviceCollection.AddHttpContextAccessor();
 
         // Replaces the platform's NullCaptchaGuard
@@ -68,7 +70,7 @@ public class Module : IModule, IHasConfiguration, IHasHostEnvironment
         var settingsRegistrar = serviceProvider.GetRequiredService<ISettingsRegistrar>();
         settingsRegistrar.RegisterSettings(ModuleConstants.Settings.AllSettings, ModuleInfo.Id);
         // Stores get their own mode, provider and site key; Platform knows nothing about stores, so the module registers them for the "Store" type
-        settingsRegistrar.RegisterSettingsForType(ModuleConstants.Settings.Store.AllSettings, ModuleConstants.StoreSettingsType);
+        settingsRegistrar.RegisterSettingsForType(ModuleConstants.Settings.Store.AllStoreSettings, ModuleConstants.StoreSettingsType);
 
         var permissionsRegistrar = serviceProvider.GetRequiredService<IPermissionsRegistrar>();
         permissionsRegistrar.RegisterPermissions(ModuleInfo.Id, "Captcha", ModuleConstants.Security.Permissions.AllPermissions);
@@ -77,9 +79,6 @@ public class Module : IModule, IHasConfiguration, IHasHostEnvironment
 
         CheckConfiguration(serviceProvider);
     }
-
-    // A list may come as an array (KnownProxies:0) or as one comma-separated value
-    private bool HasValue(string key) => !string.IsNullOrWhiteSpace(Configuration[key]) || !string.IsNullOrWhiteSpace(Configuration[key + ":0"]);
 
     public void Uninstall()
     {
@@ -115,6 +114,11 @@ public class Module : IModule, IHasConfiguration, IHasHostEnvironment
             logger.LogInformation("Captcha counts adaptive signals in memory. With several platform instances, configure Redis so the limits are shared.");
         }
 
+        CheckForwardedHeaders(logger);
+    }
+
+    private void CheckForwardedHeaders(ILogger logger)
+    {
         if (string.Equals(Environment.GetEnvironmentVariable("ASPNETCORE_FORWARDEDHEADERS_ENABLED"), "true", StringComparison.OrdinalIgnoreCase) &&
             !HasValue("ForwardedHeaders:KnownProxies") &&
             !HasValue("ForwardedHeaders:KnownIPNetworks"))
@@ -123,4 +127,7 @@ public class Module : IModule, IHasConfiguration, IHasHostEnvironment
                 "A client can set X-Forwarded-For and change its address between requests, which weakens the captcha limits per address.");
         }
     }
+
+    // A list may come as an array (KnownProxies:0) or as one comma-separated value
+    private bool HasValue(string key) => !string.IsNullOrWhiteSpace(Configuration[key]) || !string.IsNullOrWhiteSpace(Configuration[key + ":0"]);
 }

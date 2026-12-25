@@ -1,11 +1,10 @@
 using System;
 using System.Collections.Generic;
-using System.Linq;
+using System.Security.Claims;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.AspNetCore.Http;
-using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using VirtoCommerce.Captcha.Core;
 using VirtoCommerce.Captcha.Core.Models;
@@ -23,75 +22,96 @@ namespace VirtoCommerce.Captcha.Data.Services;
 public class CaptchaGuard(
     ICaptchaSettingsResolver settingsResolver,
     IAdaptiveCaptchaPolicy adaptivePolicy,
-    IEnumerable<ICaptchaProvider> providers,
-    ICaptchaCounterStore counters,
+    CaptchaTokenVerifier tokenVerifier,
     IClientIpResolver clientIpResolver,
     IHttpContextAccessor httpContextAccessor,
     IOptions<CaptchaOptions> options,
-    CaptchaMetrics metrics,
-    ILogger<CaptchaGuard> logger) : ICaptchaGuard
+    CaptchaDecisionLog decisionLog) : ICaptchaGuard
 {
-    private static readonly TimeSpan _usedTokenLifetime = TimeSpan.FromMinutes(10);
+    // The Turnstile limit
+    private const int MaxActionLength = 32;
 
-    public async Task<CaptchaCheckResult> CheckAsync(CaptchaRequest request, CancellationToken cancellationToken = default)
+    public Task<CaptchaCheckResult> CheckAsync(CaptchaRequest request, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(request);
 
-        if (!options.Value.Enabled || string.IsNullOrEmpty(request.Operation))
-        {
-            return CaptchaCheckResult.NotRequired;
-        }
+        return !options.Value.Enabled || string.IsNullOrEmpty(request.Operation)
+            ? Task.FromResult(CaptchaCheckResult.NotRequired)
+            : CheckRequestAsync(request, cancellationToken);
+    }
 
+    private async Task<CaptchaCheckResult> CheckRequestAsync(CaptchaRequest request, CancellationToken cancellationToken)
+    {
         var settings = await settingsResolver.ResolveAsync(request.ScopeType, request.ScopeId);
-        var mode = settings.Mode ?? ModuleConstants.Modes.Off;
-
-        if (mode.EqualsMode(ModuleConstants.Modes.Off) || !settings.ProtectedOperations.Contains(request.Operation))
+        if (!IsProtected(request, settings))
         {
             return CaptchaCheckResult.NotRequired;
         }
 
         var httpContext = httpContextAccessor.HttpContext;
-        var user = httpContext?.User;
-        if (user?.Identity?.IsAuthenticated == true && user.HasGlobalPermission(ModuleConstants.Security.Permissions.Bypass))
+        if (CanBypass(httpContext?.User))
         {
-            metrics.Record(request.Operation, "bypass", mode, settings.Provider);
+            decisionLog.Bypassed(request, settings);
             return CaptchaCheckResult.NotRequired;
         }
 
         var clientIp = clientIpResolver.GetClientIp(httpContext);
+        var always = settings.Mode.EqualsMode(ModuleConstants.Modes.Always);
+        IList<string> signals = always ? [] : await GetSignalsAsync(request, clientIp, settings);
 
-        IList<string> signals = [];
-        var required = mode.EqualsMode(ModuleConstants.Modes.Always);
-        if (!required)
+        if (!always && signals.Count == 0)
         {
-            try
-            {
-                signals = await adaptivePolicy.EvaluateAsync(request, clientIp, settings.Adaptive);
-            }
-            catch (Exception ex) when (ex is not OperationCanceledException)
-            {
-                // Without its counters the adaptive mode cannot judge the request: Report lets it run, Adaptive asks for a captcha
-                logger.LogError(ex, "Captcha counters are not available; the {Operation} request is treated as suspicious", request.Operation);
-                signals = ["counters-unavailable"];
-            }
-
-            required = signals.Count > 0;
-        }
-
-        if (!required)
-        {
-            metrics.Record(request.Operation, "not-required", mode, settings.Provider);
+            decisionLog.NotRequired(request, settings);
             return CaptchaCheckResult.NotRequired;
         }
 
-        if (mode.EqualsMode(ModuleConstants.Modes.Report))
+        if (settings.Mode.EqualsMode(ModuleConstants.Modes.Report))
         {
-            logger.LogInformation("Captcha would be required for {Operation} in scope {ScopeType} {ScopeId}; signals: {Signals}. Mode is Report, the request runs.",
-                request.Operation, request.ScopeType, request.ScopeId, string.Join(", ", signals));
-            metrics.Record(request.Operation, "would-require", mode, settings.Provider);
+            decisionLog.WouldRequire(request, settings, signals);
             return CaptchaCheckResult.NotRequired;
         }
 
+        var result = await CheckTokenAsync(request, settings, clientIp, signals, cancellationToken);
+        if (result.IsRejected)
+        {
+            decisionLog.Rejected(request, settings, result, signals);
+        }
+        else
+        {
+            decisionLog.Passed(request, settings);
+        }
+
+        return result;
+    }
+
+    private static bool IsProtected(CaptchaRequest request, CaptchaSettings settings)
+    {
+        return !string.IsNullOrEmpty(settings.Mode) &&
+               !settings.Mode.EqualsMode(ModuleConstants.Modes.Off) &&
+               settings.ProtectedOperations.Contains(request.Operation);
+    }
+
+    private static bool CanBypass(ClaimsPrincipal user)
+    {
+        return user?.Identity?.IsAuthenticated == true && user.HasGlobalPermission(ModuleConstants.Security.Permissions.Bypass);
+    }
+
+    private async Task<IList<string>> GetSignalsAsync(CaptchaRequest request, string clientIp, CaptchaSettings settings)
+    {
+        try
+        {
+            return await adaptivePolicy.EvaluateAsync(request, clientIp, settings.Adaptive);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            // Without its counters the adaptive mode cannot judge the request: Report lets it run, Adaptive asks for a captcha
+            decisionLog.CountersUnavailable(request, ex);
+            return ["counters-unavailable"];
+        }
+    }
+
+    private async Task<CaptchaCheckResult> CheckTokenAsync(CaptchaRequest request, CaptchaSettings settings, string clientIp, IList<string> signals, CancellationToken cancellationToken)
+    {
         var result = new CaptchaCheckResult
         {
             Provider = settings.Provider,
@@ -99,17 +119,22 @@ public class CaptchaGuard(
             Action = ToProviderAction(request.Operation),
         };
 
-        var token = string.IsNullOrWhiteSpace(request.Token) ? httpContext?.Request.GetCaptchaToken() : request.Token.Trim();
+        var token = GetToken(request);
         if (string.IsNullOrEmpty(token))
         {
             result.Status = CaptchaCheckStatus.Required;
             result.Message = signals.Count > 0 ? "Unusual activity: confirm you are not a robot." : "This operation needs a captcha.";
-            return Reject(request, result, mode, signals);
+            return result;
         }
 
         try
         {
-            await VerifyAsync(request, settings, token, clientIp, result, cancellationToken);
+            (result.Status, result.Message) = await tokenVerifier.VerifyAsync(request, settings, new CaptchaVerificationRequest
+            {
+                Token = token,
+                SiteKey = result.SiteKey,
+                RemoteIp = clientIp,
+            }, result.Action, cancellationToken);
 
             if (result.Status == CaptchaCheckStatus.Invalid)
             {
@@ -118,102 +143,17 @@ public class CaptchaGuard(
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
-            logger.LogError(ex, "Captcha check of {Operation} failed", request.Operation);
+            decisionLog.CheckFailed(request, ex);
             result.Status = CaptchaCheckStatus.Unavailable;
             result.Message = "The captcha check failed.";
         }
 
-        if (result.IsRejected)
-        {
-            return Reject(request, result, mode, signals);
-        }
-
-        metrics.Record(request.Operation, "passed", mode, settings.Provider);
         return result;
     }
 
-    private async Task VerifyAsync(CaptchaRequest request, CaptchaSettings settings, string token, string clientIp, CaptchaCheckResult result, CancellationToken cancellationToken)
+    private string GetToken(CaptchaRequest request)
     {
-        var provider = providers.LastOrDefault(x => string.Equals(x.Name, settings.Provider, StringComparison.OrdinalIgnoreCase));
-        if (provider == null || (provider is SimulatorCaptchaProvider && !options.Value.Simulator.Enabled))
-        {
-            logger.LogError("Captcha provider {Provider} is not available. Check the Captcha.Provider setting{Hint}.",
-                settings.Provider, settings.Provider == ModuleConstants.Providers.Simulator ? " and Captcha:Simulator:Enabled in the application settings" : string.Empty);
-            result.Status = CaptchaCheckStatus.Unavailable;
-            result.Message = "The captcha provider is not configured.";
-            return;
-        }
-
-        var storeId = string.Equals(request.ScopeType, ModuleConstants.StoreSettingsType, StringComparison.OrdinalIgnoreCase) ? request.ScopeId : null;
-        var secretKey = options.Value.GetProviderOptions(provider.Name, storeId)?.SecretKey;
-
-        // A token works once. Test secrets accept one fixed dummy token for everyone, so the check would refuse every second test request.
-        // Only accepted tokens are remembered: a junk token never takes room in the counters
-        var isTestSecret = CaptchaTestKeys.IsTestSecret(secretKey);
-        var usedTokenKey = isTestSecret ? null : CaptchaCounterKeys.UsedToken(token);
-        if (usedTokenKey != null && await counters.GetAsync(usedTokenKey) > 0)
-        {
-            result.Status = CaptchaCheckStatus.Invalid;
-            result.Message = "The captcha token was used before.";
-            return;
-        }
-
-        var verification = await provider.VerifyAsync(new CaptchaVerificationRequest
-        {
-            Token = token,
-            SecretKey = secretKey,
-            SiteKey = result.SiteKey,
-            RemoteIp = clientIp,
-        }, cancellationToken);
-
-        if (verification.Unavailable)
-        {
-            result.Status = CaptchaCheckStatus.Unavailable;
-            result.Message = "The captcha provider could not check the token.";
-            return;
-        }
-
-        if (!verification.Success)
-        {
-            result.Status = CaptchaCheckStatus.Invalid;
-            result.Message = $"The captcha token was rejected ({string.Join(", ", verification.ErrorCodes)}).";
-            return;
-        }
-
-        // A token is bound to the operation it was issued for. Test secrets return no action, so the check is skipped only for them
-        var actionRequired = provider.Name is ModuleConstants.Providers.Turnstile or ModuleConstants.Providers.ReCaptchaV3 && !isTestSecret;
-        if ((actionRequired || !string.IsNullOrEmpty(verification.Action)) && !string.Equals(verification.Action, result.Action, StringComparison.Ordinal))
-        {
-            result.Status = CaptchaCheckStatus.Invalid;
-            result.Message = "The captcha token was issued for another action.";
-            return;
-        }
-
-        // A scoring provider without a score (a v2 secret configured for v3, for example) does not pass
-        if (provider.HasScore && (!verification.Score.HasValue || verification.Score.Value < settings.MinScore))
-        {
-            result.Status = CaptchaCheckStatus.Invalid;
-            result.Message = "The captcha score is missing or too low.";
-            return;
-        }
-
-        if (usedTokenKey != null && await counters.IncrementAsync(usedTokenKey, _usedTokenLifetime) > 1)
-        {
-            result.Status = CaptchaCheckStatus.Invalid;
-            result.Message = "The captcha token was used before.";
-            return;
-        }
-
-        result.Status = CaptchaCheckStatus.Passed;
-    }
-
-    private CaptchaCheckResult Reject(CaptchaRequest request, CaptchaCheckResult result, string mode, IList<string> signals)
-    {
-        // No login, e-mail or token in the log: the operation, scope and reason are enough to see an attack and tune thresholds
-        logger.LogWarning("CaptchaRejected {Operation} in scope {ScopeType} {ScopeId}: {Status} ({Reason}); mode {Mode}, provider {Provider}, signals: {Signals}",
-            request.Operation, request.ScopeType, request.ScopeId, result.Status, result.Message, mode, result.Provider, string.Join(", ", signals));
-        metrics.Record(request.Operation, result.ResultHeaderValue, mode, result.Provider);
-        return result;
+        return string.IsNullOrWhiteSpace(request.Token) ? httpContextAccessor.HttpContext?.Request.GetCaptchaToken() : request.Token.Trim();
     }
 
     /// <summary>
@@ -227,7 +167,7 @@ public class CaptchaGuard(
             builder.Append(char.IsAsciiLetterOrDigit(c) ? c : '_');
         }
 
-        return builder.Length > 32 ? builder.ToString(0, 32) : builder.ToString();
+        return builder.Length > MaxActionLength ? builder.ToString(0, MaxActionLength) : builder.ToString();
     }
 }
 

@@ -44,6 +44,31 @@ public abstract class SiteverifyCaptchaProvider(IHttpClientFactory httpClientFac
             return CaptchaVerification.ProviderUnavailable("missing-input-secret");
         }
 
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        timeout.CancelAfter(TimeSpan.FromSeconds(Math.Max(1, options.Value.TimeoutSeconds)));
+
+        try
+        {
+            var client = httpClientFactory.CreateClient(HttpClientName);
+            using var content = new FormUrlEncodedContent(CreateParameters(request));
+            using var response = await client.PostAsync(GetVerifyUrl(), content, timeout.Token);
+
+            return await ReadVerificationAsync(response, timeout.Token);
+        }
+        catch (Exception ex) when (ex is HttpRequestException or OperationCanceledException or System.Text.Json.JsonException)
+        {
+            if (cancellationToken.IsCancellationRequested)
+            {
+                throw;
+            }
+
+            logger.LogWarning(ex, "Captcha provider {Provider} could not be reached", Name);
+            return CaptchaVerification.ProviderUnavailable("unreachable");
+        }
+    }
+
+    private Dictionary<string, string> CreateParameters(CaptchaVerificationRequest request)
+    {
         var parameters = new Dictionary<string, string>
         {
             ["secret"] = request.SecretKey,
@@ -55,53 +80,41 @@ public abstract class SiteverifyCaptchaProvider(IHttpClientFactory httpClientFac
         }
         AddParameters(parameters, request);
 
-        var providerOptions = options.Value.GetProviderOptions(Name);
-        var url = string.IsNullOrEmpty(providerOptions?.VerifyUrl) ? DefaultVerifyUrl : providerOptions.VerifyUrl;
+        return parameters;
+    }
 
-        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        timeout.CancelAfter(TimeSpan.FromSeconds(Math.Max(1, options.Value.TimeoutSeconds)));
+    private string GetVerifyUrl()
+    {
+        var verifyUrl = options.Value.GetProviderOptions(Name)?.VerifyUrl;
+        return string.IsNullOrEmpty(verifyUrl) ? DefaultVerifyUrl : verifyUrl;
+    }
 
-        try
+    private async Task<CaptchaVerification> ReadVerificationAsync(HttpResponseMessage response, CancellationToken cancellationToken)
+    {
+        if (!response.IsSuccessStatusCode)
         {
-            var client = httpClientFactory.CreateClient(HttpClientName);
-            using var content = new FormUrlEncodedContent(parameters);
-            using var response = await client.PostAsync(url, content, timeout.Token);
-
-            if (!response.IsSuccessStatusCode)
-            {
-                logger.LogWarning("Captcha provider {Provider} answered {StatusCode}", Name, (int)response.StatusCode);
-                return CaptchaVerification.ProviderUnavailable($"http-{(int)response.StatusCode}");
-            }
-
-            var answer = await response.Content.ReadFromJsonAsync<SiteverifyAnswer>(timeout.Token) ?? new SiteverifyAnswer();
-            var errorCodes = answer.ErrorCodes ?? [];
-
-            var configurationError = errorCodes.FirstOrDefault(_configurationErrors.Contains);
-            if (configurationError != null)
-            {
-                logger.LogError("Captcha provider {Provider} refused the check: {ErrorCode}. Check the secret and site keys.", Name, configurationError);
-                return CaptchaVerification.ProviderUnavailable(configurationError);
-            }
-
-            return new CaptchaVerification
-            {
-                Success = answer.Success,
-                Score = answer.Score,
-                Action = answer.Action,
-                Hostname = answer.Hostname,
-                ErrorCodes = errorCodes,
-            };
+            logger.LogWarning("Captcha provider {Provider} answered {StatusCode}", Name, (int)response.StatusCode);
+            return CaptchaVerification.ProviderUnavailable($"http-{(int)response.StatusCode}");
         }
-        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or OperationCanceledException or System.Text.Json.JsonException)
+
+        var answer = await response.Content.ReadFromJsonAsync<SiteverifyAnswer>(cancellationToken) ?? new SiteverifyAnswer();
+        var errorCodes = answer.ErrorCodes ?? [];
+
+        var configurationError = errorCodes.FirstOrDefault(_configurationErrors.Contains);
+        if (configurationError != null)
         {
-            if (cancellationToken.IsCancellationRequested)
-            {
-                throw;
-            }
-
-            logger.LogWarning(ex, "Captcha provider {Provider} could not be reached", Name);
-            return CaptchaVerification.ProviderUnavailable("unreachable");
+            logger.LogError("Captcha provider {Provider} refused the check: {ErrorCode}. Check the secret and site keys.", Name, configurationError);
+            return CaptchaVerification.ProviderUnavailable(configurationError);
         }
+
+        return new CaptchaVerification
+        {
+            Success = answer.Success,
+            Score = answer.Score,
+            Action = answer.Action,
+            Hostname = answer.Hostname,
+            ErrorCodes = errorCodes,
+        };
     }
 
     private sealed class SiteverifyAnswer

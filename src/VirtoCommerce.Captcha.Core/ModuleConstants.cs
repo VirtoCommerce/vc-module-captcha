@@ -52,6 +52,8 @@ public static class ModuleConstants
     {
         public static class General
         {
+            private const decimal DefaultMinScore = 0.5m;
+
             public static SettingDescriptor Mode { get; } = new()
             {
                 Name = "Captcha.Mode",
@@ -83,7 +85,7 @@ public static class ModuleConstants
                 Name = "Captcha.MinScore",
                 GroupName = "Captcha|General",
                 ValueType = SettingValueType.Decimal,
-                DefaultValue = 0.5m,
+                DefaultValue = DefaultMinScore,
             };
 
             public static SettingDescriptor ProtectedOperations { get; } = new()
@@ -94,7 +96,7 @@ public static class ModuleConstants
                 DefaultValue = string.Join(", ", DefaultProtectedOperations),
             };
 
-            public static IEnumerable<SettingDescriptor> AllSettings
+            public static IEnumerable<SettingDescriptor> AllGeneralSettings
             {
                 get
                 {
@@ -109,12 +111,19 @@ public static class ModuleConstants
 
         public static class Adaptive
         {
+            private const int DefaultWindowMinutes = 15;
+            private const int DefaultFailedSignInsPerAccount = 3;
+            private const int DefaultFailedSignInsPerIp = 10;
+            private const int DefaultRequestsPerIp = 10;
+            private const int DefaultMessagesPerAddress = 3;
+            private const int DefaultRequestsPerOperationPerHour = 300;
+
             public static SettingDescriptor WindowMinutes { get; } = new()
             {
                 Name = "Captcha.Adaptive.WindowMinutes",
                 GroupName = "Captcha|Adaptive",
                 ValueType = SettingValueType.PositiveInteger,
-                DefaultValue = 15,
+                DefaultValue = DefaultWindowMinutes,
             };
 
             public static SettingDescriptor FailedSignInsPerAccount { get; } = new()
@@ -122,7 +131,7 @@ public static class ModuleConstants
                 Name = "Captcha.Adaptive.FailedSignInsPerAccount",
                 GroupName = "Captcha|Adaptive",
                 ValueType = SettingValueType.PositiveInteger,
-                DefaultValue = 3,
+                DefaultValue = DefaultFailedSignInsPerAccount,
             };
 
             public static SettingDescriptor FailedSignInsPerIp { get; } = new()
@@ -130,7 +139,7 @@ public static class ModuleConstants
                 Name = "Captcha.Adaptive.FailedSignInsPerIp",
                 GroupName = "Captcha|Adaptive",
                 ValueType = SettingValueType.PositiveInteger,
-                DefaultValue = 10,
+                DefaultValue = DefaultFailedSignInsPerIp,
             };
 
             public static SettingDescriptor RequestsPerIp { get; } = new()
@@ -138,7 +147,7 @@ public static class ModuleConstants
                 Name = "Captcha.Adaptive.RequestsPerIp",
                 GroupName = "Captcha|Adaptive",
                 ValueType = SettingValueType.PositiveInteger,
-                DefaultValue = 10,
+                DefaultValue = DefaultRequestsPerIp,
             };
 
             public static SettingDescriptor MessagesPerAddress { get; } = new()
@@ -146,7 +155,7 @@ public static class ModuleConstants
                 Name = "Captcha.Adaptive.MessagesPerAddress",
                 GroupName = "Captcha|Adaptive",
                 ValueType = SettingValueType.PositiveInteger,
-                DefaultValue = 3,
+                DefaultValue = DefaultMessagesPerAddress,
             };
 
             public static SettingDescriptor RequestsPerOperationPerHour { get; } = new()
@@ -154,10 +163,10 @@ public static class ModuleConstants
                 Name = "Captcha.Adaptive.RequestsPerOperationPerHour",
                 GroupName = "Captcha|Adaptive",
                 ValueType = SettingValueType.PositiveInteger,
-                DefaultValue = 300,
+                DefaultValue = DefaultRequestsPerOperationPerHour,
             };
 
-            public static IEnumerable<SettingDescriptor> AllSettings
+            public static IEnumerable<SettingDescriptor> AllAdaptiveSettings
             {
                 get
                 {
@@ -203,7 +212,7 @@ public static class ModuleConstants
                 DefaultValue = string.Empty,
             };
 
-            public static IEnumerable<SettingDescriptor> AllSettings
+            public static IEnumerable<SettingDescriptor> AllStoreSettings
             {
                 get
                 {
@@ -218,17 +227,17 @@ public static class ModuleConstants
         {
             get
             {
-                foreach (var setting in General.AllSettings)
+                foreach (var setting in General.AllGeneralSettings)
                 {
                     yield return setting;
                 }
 
-                foreach (var setting in Adaptive.AllSettings)
+                foreach (var setting in Adaptive.AllAdaptiveSettings)
                 {
                     yield return setting;
                 }
 
-                foreach (var setting in Store.AllSettings)
+                foreach (var setting in Store.AllStoreSettings)
                 {
                     yield return setting;
                 }

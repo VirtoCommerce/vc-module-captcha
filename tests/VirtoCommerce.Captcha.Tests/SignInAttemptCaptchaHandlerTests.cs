@@ -61,7 +61,10 @@ public class SignInAttemptCaptchaHandlerTests
         resolver.Setup(x => x.ResolveAsync(null, null)).ReturnsAsync(new CaptchaSettings { Mode = ModuleConstants.Modes.Adaptive });
         var handler = new SignInAttemptCaptchaHandler(counters.Object, resolver.Object, new ClientIpResolver(), new HttpContextAccessor(), Options.Create(new CaptchaOptions()), NullLogger<SignInAttemptCaptchaHandler>.Instance);
 
-        await handler.Handle(new UserSignInAttemptEvent { UserName = "buyer", Succeeded = false });
+        var exception = await Record.ExceptionAsync(() => handler.Handle(new UserSignInAttemptEvent { UserName = "buyer", Succeeded = false }));
+
+        Assert.Null(exception);
+        Assert.NotEmpty(counters.Invocations);
     }
 
     [Fact]
@@ -73,5 +76,7 @@ public class SignInAttemptCaptchaHandlerTests
         var handler = new SignInAttemptCaptchaHandler(counters.Object, resolver.Object, new ClientIpResolver(), new HttpContextAccessor(), Options.Create(new CaptchaOptions()), NullLogger<SignInAttemptCaptchaHandler>.Instance);
 
         await handler.Handle(new UserSignInAttemptEvent { UserName = "buyer", Succeeded = false });
+
+        Assert.Empty(counters.Invocations);
     }
 }
