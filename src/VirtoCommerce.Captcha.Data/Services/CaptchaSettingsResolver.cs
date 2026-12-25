@@ -75,7 +75,9 @@ public class CaptchaSettingsResolver(ISettingsManager settingsManager) : ICaptch
 
     private static object GetValue(IDictionary<string, ObjectSettingEntry> entries, SettingDescriptor descriptor)
     {
-        return entries.TryGetValue(descriptor.Name, out var entry) && entry.Value != null ? entry.Value : descriptor.DefaultValue;
+        // The entry's default can come from configuration (VirtoCommerce:Settings:Override:DefaultValue), so it goes before the one in code
+        var entry = entries.TryGetValue(descriptor.Name, out var value) ? value : null;
+        return entry?.Value ?? entry?.DefaultValue ?? descriptor.DefaultValue;
     }
 
     private static string GetString(IDictionary<string, ObjectSettingEntry> entries, SettingDescriptor descriptor)

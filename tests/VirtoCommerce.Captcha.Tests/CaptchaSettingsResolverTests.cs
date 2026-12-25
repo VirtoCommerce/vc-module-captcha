@@ -25,6 +25,11 @@ public class CaptchaSettingsResolverTests
         ["B2B-store"] = new() { [Store.Mode.Name] = ModuleConstants.Modes.Inherit, [Store.Provider.Name] = ModuleConstants.Providers.HCaptcha },
     };
 
+    /// <summary>
+    /// Defaults set by VirtoCommerce:Settings:Override:DefaultValue
+    /// </summary>
+    private readonly Dictionary<string, object> _configuredDefaults = [];
+
     [Fact]
     public async Task Global_UsesPlatformSettings_AndDefaults()
     {
@@ -73,6 +78,24 @@ public class CaptchaSettingsResolverTests
     }
 
     [Fact]
+    public async Task DefaultsFromConfiguration_ApplyToSettingsWithoutAValue()
+    {
+        _global.Remove(General.Mode.Name);
+        _configuredDefaults[General.Mode.Name] = ModuleConstants.Modes.Report;
+        _configuredDefaults[General.SiteKey.Name] = "configured-site-key";
+        _configuredDefaults[Adaptive.FailedSignInsPerAccount.Name] = 7;
+        _configuredDefaults[Store.Mode.Name] = ModuleConstants.Modes.Always;
+
+        var global = await CreateResolver().ResolveAsync(null, null);
+        var store = await CreateResolver().ResolveAsync("Store", "no-such-store");
+
+        Assert.Equal(ModuleConstants.Modes.Report, global.Mode);
+        Assert.Equal(7, global.Adaptive.FailedSignInsPerAccount);
+        Assert.Equal("global-site-key", global.SiteKey);
+        Assert.Equal(ModuleConstants.Modes.Always, store.Mode);
+    }
+
+    [Fact]
     public void Operations_AreSplitByCommasSpacesAndLines()
     {
         var operations = CaptchaSettingsResolver.ParseOperations("sign-in:password, requestRegistration\nsendVerifyEmail;;");
@@ -91,7 +114,13 @@ public class CaptchaSettingsResolverTests
                 return names.Select(name =>
                 {
                     var descriptor = ModuleConstants.Settings.AllSettings.First(x => x.Name == name);
-                    return new ObjectSettingEntry(descriptor) { Value = values.GetValueOrDefault(name) ?? descriptor.DefaultValue };
+
+                    // Like the platform: a setting without a saved value has no Value, only a DefaultValue
+                    return new ObjectSettingEntry(descriptor)
+                    {
+                        Value = values.GetValueOrDefault(name),
+                        DefaultValue = _configuredDefaults.GetValueOrDefault(name) ?? descriptor.DefaultValue,
+                    };
                 }).ToList();
             });
 
