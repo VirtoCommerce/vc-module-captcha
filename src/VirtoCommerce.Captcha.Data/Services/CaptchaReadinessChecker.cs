@@ -139,19 +139,24 @@ public class CaptchaReadinessChecker(
                 return GetMissingAltchaKey(options.Value.GetProviderOptions(name, storeId)?.SecretKey);
 
             case ModuleConstants.Providers.Turnstile or ModuleConstants.Providers.ReCaptchaV3 or ModuleConstants.Providers.HCaptcha:
-                if (string.IsNullOrWhiteSpace(settings.SiteKey))
-                {
-                    return $"the provider {name} has no site key. Set the site key from the provider's dashboard.";
-                }
-
-                return string.IsNullOrWhiteSpace(options.Value.GetProviderOptions(name, storeId)?.SecretKey)
-                    ? $"the provider {name} has no secret key. Set Captcha:{name}:SecretKey in the application settings and restart the platform."
-                    : null;
+                return GetMissingKeys(name, settings.SiteKey, options.Value.GetProviderOptions(name, storeId)?.SecretKey);
 
             default:
                 // A provider of another module: only that module knows what it needs
                 return null;
         }
+    }
+
+    private static string GetMissingKeys(string name, string siteKey, string secretKey)
+    {
+        if (string.IsNullOrWhiteSpace(siteKey))
+        {
+            return $"the provider {name} has no site key. Set the site key from the provider's dashboard.";
+        }
+
+        return string.IsNullOrWhiteSpace(secretKey)
+            ? $"the provider {name} has no secret key. Set Captcha:{name}:SecretKey in the application settings and restart the platform."
+            : null;
     }
 
     private static string GetMissingAltchaKey(string secretKey)

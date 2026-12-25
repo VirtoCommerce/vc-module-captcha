@@ -72,36 +72,21 @@ public class AltchaCaptchaProvider(IOptions<CaptchaOptions> options, TimeProvide
         }
 
         var payload = Parse(request.Token);
-        if (payload?.Challenge?.Parameters == null || payload.Solution == null || string.IsNullOrEmpty(payload.Challenge.Signature))
+        if (!IsComplete(payload))
         {
             return CaptchaVerification.Failed("invalid-input-response");
         }
 
-        VerifySolutionResult result;
-        try
+        var result = VerifySolution(payload, request.SecretKey);
+        if (result?.Verified != true)
         {
-            result = AltchaPow.VerifySolution(new VerifySolutionOptions
-            {
-                Challenge = payload.Challenge,
-                Solution = payload.Solution,
-                HmacSignatureSecret = request.SecretKey,
-                HmacKeySignatureSecret = AltchaSecrets.DeriveHmacKeySecret(request.SecretKey),
-            });
-        }
-        catch (AltchaException)
-        {
-            // Made-up parameters
-            return CaptchaVerification.Failed("invalid-input-response");
-        }
-
-        if (!result.Verified)
-        {
-            return CaptchaVerification.Failed(result.Expired ? "timeout-or-duplicate" : "invalid-input-response");
+            return CaptchaVerification.Failed(result?.Expired == true ? "timeout-or-duplicate" : "invalid-input-response");
         }
 
         var parameters = payload.Challenge.Parameters;
+        var action = GetAction(parameters);
         // Every task of ours has an expiry and an action
-        if (parameters.ExpiresAt == null || parameters.Data == null || !parameters.Data.TryGetValue(ActionKey, out var action) || action.ValueKind != JsonValueKind.String)
+        if (parameters.ExpiresAt == null || action == null)
         {
             return CaptchaVerification.Failed("invalid-input-response");
         }
@@ -109,11 +94,46 @@ public class AltchaCaptchaProvider(IOptions<CaptchaOptions> options, TimeProvide
         return new CaptchaVerification
         {
             Success = true,
-            Action = action.GetString(),
+            Action = action,
             // The same answer can be written in many ways, the signed nonce cannot
             TokenId = $"{Name}:{parameters.Nonce.ToLowerInvariant()}",
             TokenLifetime = DateTimeOffset.UnixEpoch.AddSeconds(parameters.ExpiresAt.Value + 1) - timeProvider.GetUtcNow(),
         };
+    }
+
+    private static bool IsComplete(Payload payload)
+    {
+        return payload?.Challenge?.Parameters != null &&
+               payload.Solution != null &&
+               !string.IsNullOrEmpty(payload.Challenge.Signature);
+    }
+
+    /// <summary>
+    /// Null when the parameters of the task are made up.
+    /// </summary>
+    private static VerifySolutionResult VerifySolution(Payload payload, string secretKey)
+    {
+        try
+        {
+            return AltchaPow.VerifySolution(new VerifySolutionOptions
+            {
+                Challenge = payload.Challenge,
+                Solution = payload.Solution,
+                HmacSignatureSecret = secretKey,
+                HmacKeySignatureSecret = AltchaSecrets.DeriveHmacKeySecret(secretKey),
+            });
+        }
+        catch (AltchaException)
+        {
+            return null;
+        }
+    }
+
+    private static string GetAction(ChallengeParameters parameters)
+    {
+        return parameters.Data != null && parameters.Data.TryGetValue(ActionKey, out var action) && action.ValueKind == JsonValueKind.String
+            ? action.GetString()
+            : null;
     }
 
     private static Payload Parse(string token)

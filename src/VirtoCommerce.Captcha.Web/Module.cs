@@ -1,5 +1,6 @@
 using System;
 using System.Linq;
+using System.Threading.Tasks;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
@@ -127,7 +128,8 @@ public class Module : IModule, IHasConfiguration, IHasHostEnvironment
 
         if (options.Enabled)
         {
-            CheckReadiness(serviceProvider, logger);
+            // Settings are read asynchronously, so the check runs once the platform has started
+            serviceProvider.GetRequiredService<IHostApplicationLifetime>().ApplicationStarted.Register(() => _ = CheckReadinessAsync(serviceProvider, logger));
         }
     }
 
@@ -135,11 +137,11 @@ public class Module : IModule, IHasConfiguration, IHasHostEnvironment
     /// The settings API refuses to turn captcha on without a working provider, but a mode can also come from configuration,
     /// and a secret can disappear from it later.
     /// </summary>
-    private static void CheckReadiness(IServiceProvider serviceProvider, ILogger logger)
+    private static async Task CheckReadinessAsync(IServiceProvider serviceProvider, ILogger logger)
     {
         try
         {
-            var problems = serviceProvider.GetRequiredService<CaptchaReadinessChecker>().GetProblemsAsync().GetAwaiter().GetResult();
+            var problems = await serviceProvider.GetRequiredService<CaptchaReadinessChecker>().GetProblemsAsync();
             foreach (var problem in problems)
             {
                 logger.LogError("Captcha is on, but its provider is not ready, so every request that needs a captcha is refused. {Problem}", problem);
