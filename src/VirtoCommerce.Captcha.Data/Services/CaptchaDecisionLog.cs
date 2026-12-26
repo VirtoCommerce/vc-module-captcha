@@ -20,8 +20,12 @@ public class CaptchaDecisionLog(CaptchaMetrics metrics, ILogger<CaptchaGuard> lo
 
     public void WouldRequire(CaptchaRequest request, CaptchaSettings settings, IList<string> signals)
     {
-        logger.LogInformation("Captcha would be required for {Operation} in scope {ScopeType} {ScopeId}; signals: {Signals}. Mode is Report, the request runs.",
-            request.Operation, request.ScopeType, request.ScopeId, string.Join(", ", signals));
+        if (logger.IsEnabled(LogLevel.Information))
+        {
+            logger.LogInformation("Captcha would be required for {Operation} in scope {ScopeType} {ScopeId}; signals: {Signals}. Mode is Report, the request runs.",
+                request.Operation, request.ScopeType, request.ScopeId, string.Join(", ", signals));
+        }
+
         Record(request, settings, "would-require");
     }
 

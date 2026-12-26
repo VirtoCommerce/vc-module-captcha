@@ -16,7 +16,7 @@ namespace VirtoCommerce.Captcha.Data.Handlers;
 /// Counts failed sign-ins per account, per address and in total for the adaptive mode; a successful sign-in clears the account's count.
 /// </summary>
 public class SignInAttemptCaptchaHandler(
-    ICaptchaCounterStore counters,
+    SignInFailureCounter failureCounter,
     ICaptchaSettingsResolver settingsResolver,
     ICaptchaStoreLookup storeLookup,
     IClientIpResolver clientIpResolver,
@@ -52,7 +52,7 @@ public class SignInAttemptCaptchaHandler(
     {
         if (message.Succeeded)
         {
-            await counters.ResetAsync(CaptchaCounterKeys.FailedSignInsPerAccount(message.UserName));
+            await failureCounter.ResetAccountAsync(message);
             return;
         }
 
@@ -63,16 +63,6 @@ public class SignInAttemptCaptchaHandler(
             return;
         }
 
-        var window = settings.Adaptive.Window > TimeSpan.Zero ? settings.Adaptive.Window : TimeSpan.FromMinutes(15);
-
-        await counters.IncrementAsync(CaptchaCounterKeys.FailedSignInsPerAccount(message.UserName), window);
-
-        // Failures without an address share one counter, so they are limited in the total like any single address
-        var clientIp = clientIpResolver.GetClientIp(httpContextAccessor.HttpContext);
-        var failuresFromIp = await counters.IncrementAsync(CaptchaCounterKeys.FailedSignInsPerIp(clientIp), window);
-        if (failuresFromIp <= settings.Adaptive.FailedSignInsTotalPerIp)
-        {
-            await counters.IncrementAsync(CaptchaCounterKeys.FailedSignInsTotal, window);
-        }
+        await failureCounter.AddAsync(message, clientIpResolver.GetClientIp(httpContextAccessor.HttpContext), settings.Adaptive);
     }
 }

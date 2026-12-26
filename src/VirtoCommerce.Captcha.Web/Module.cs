@@ -59,6 +59,7 @@ public class Module : IModule, IHasConfiguration, IHasHostEnvironment
         serviceCollection.AddSingleton<CaptchaReadinessChecker>();
         serviceCollection.AddSingleton<IAdaptiveCaptchaPolicy, AdaptiveCaptchaPolicy>();
         serviceCollection.AddSingleton<IClientIpResolver, ClientIpResolver>();
+        serviceCollection.AddSingleton<SignInFailureCounter>();
         serviceCollection.AddSingleton<CaptchaMetrics>();
         serviceCollection.AddSingleton<CaptchaDecisionLog>();
         serviceCollection.AddSingleton<CaptchaTokenVerifier>();
