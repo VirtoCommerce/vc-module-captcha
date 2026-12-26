@@ -1,23 +1,103 @@
 {
-  "captcha": {
-    "blades": {
-      "hello-world": {
-        "title": "Hello world blade"
-      }
-    }
-  },
   "permissions": {
-    "captcha:access": "Open Captcha menu",
-    "captcha:create": "Create Captcha related data",
-    "captcha:read": "View Captcha related data",
-    "captcha:update": "Update Captcha related data",
-    "captcha:delete": "Delete Captcha related data"
+    "captcha:bypass": "Run captcha-protected operations without a captcha (for a BFF or an integration; anonymous requests always need it)",
+    "captcha:buyer-ip:forward": "Pass the buyer's IP address in the X-Buyer-IP header (for a BFF)"
   },
   "settings": {
     "Captcha": {
-      "Enabled": {
-        "title": "Captcha Enabled",
-        "description": "Captcha Enabled setting"
+      "Mode": {
+        "title": "Mode",
+        "description": "Off: no captcha. Report: count and log when a captcha would be asked, block nothing (use it to tune the thresholds). Adaptive: ask only when activity looks automated. Always: ask on every protected operation.",
+        "allowedValues": {
+          "Off": "Off",
+          "Report": "Report only",
+          "Adaptive": "Adaptive",
+          "Always": "Always"
+        }
+      },
+      "Provider": {
+        "title": "Provider",
+        "description": "The captcha service. Its secret key is set in the application settings (Captcha:<Provider>:SecretKey), never here; without it a mode other than Off cannot be saved. ALTCHA runs on this platform with no third-party service: it makes mass requests expensive but does not tell a person from a bot. Simulator is a test provider for local runs and needs Captcha:Simulator:Enabled.",
+        "allowedValues": {
+          "Turnstile": "Cloudflare Turnstile",
+          "ReCaptchaV3": "Google reCAPTCHA v3",
+          "HCaptcha": "hCaptcha",
+          "Altcha": "ALTCHA (self-hosted)",
+          "Simulator": "Simulator (tests only)"
+        }
+      },
+      "SiteKey": {
+        "title": "Site key",
+        "description": "The public key of the provider's widget, from the provider's dashboard. ALTCHA does not need one."
+      },
+      "MinScore": {
+        "title": "Minimum score",
+        "description": "reCAPTCHA v3 only: tokens scored lower (0.0 bot - 1.0 human) are refused. 0.5 is Google's recommended start."
+      },
+      "ProtectedOperations": {
+        "title": "Protected operations",
+        "description": "Operations that ask for a captcha, separated by commas: sign-in:<grant type> for /connect/token, sign-in:back-office, request-otp-code, request-password-reset, and GraphQL fields such as requestRegistration, sendPasswordResetEmail, sendVerifyEmail."
+      },
+      "Adaptive": {
+        "WindowMinutes": {
+          "title": "Counting window, minutes",
+          "description": "How long the adaptive mode remembers attempts per account, address and e-mail."
+        },
+        "FailedSignInsPerAccount": {
+          "title": "Failed sign-ins per account",
+          "description": "After this many failed sign-ins to one account in the window, the next sign-in to it needs a captcha."
+        },
+        "FailedSignInsPerIp": {
+          "title": "Failed sign-ins per IP address",
+          "description": "After this many failed sign-ins from one address in the window, sign-ins from it need a captcha."
+        },
+        "FailedSignInsTotal": {
+          "title": "Failed sign-ins in total",
+          "description": "After this many failed sign-ins to any accounts from any addresses in the window, every sign-in needs a captcha until the window ends. Catches one password tried on many accounts from many addresses."
+        },
+        "FailedSignInsTotalPerIp": {
+          "title": "Failed sign-ins in total: limit per IP address",
+          "description": "At most this many failures from one address count towards the total, so a single client cannot turn the captcha on for everyone."
+        },
+        "RequestsPerIp": {
+          "title": "Protected requests per IP address",
+          "description": "More protected requests than this from one address in the window need a captcha."
+        },
+        "MessagesPerAddress": {
+          "title": "E-mails per address",
+          "description": "More registration, password reset or verification requests than this for one e-mail address in the window need a captcha, whatever the client's IP."
+        },
+        "RequestsPerOperationPerHour": {
+          "title": "Requests per operation per hour",
+          "description": "When one operation (for example registration) goes over this in an hour across all stores, everyone needs a captcha for it until the hour ends."
+        }
+      },
+      "Store": {
+        "Mode": {
+          "title": "Captcha mode",
+          "description": "Inherit takes the platform setting (Settings > Captcha). A store can only make the check stricter than the platform setting, never turn it off.",
+          "allowedValues": {
+            "Inherit": "Inherit from platform",
+            "Adaptive": "Adaptive",
+            "Always": "Always"
+          }
+        },
+        "Provider": {
+          "title": "Captcha provider",
+          "description": "Inherit takes the platform setting. A store with its own provider account sets its secret in Captcha:Stores:<store id>:<Provider>:SecretKey.",
+          "allowedValues": {
+            "Inherit": "Inherit from platform",
+            "Turnstile": "Cloudflare Turnstile",
+            "ReCaptchaV3": "Google reCAPTCHA v3",
+            "HCaptcha": "hCaptcha",
+            "Altcha": "ALTCHA (self-hosted)",
+            "Simulator": "Simulator (tests only)"
+          }
+        },
+        "SiteKey": {
+          "title": "Captcha site key",
+          "description": "Empty takes the platform setting."
+        }
       }
     }
   }
