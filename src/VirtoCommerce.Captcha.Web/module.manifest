@@ -4,15 +4,16 @@
   <version>3.1001.0</version>
   <version-tag></version-tag>
 
-  <platformVersion>3.1125.0-alpha.13531-vcst-7370</platformVersion>
+  <platformVersion>3.1125.0-alpha.13534-vcst-7370</platformVersion>
   <dependencies>
     <!-- Optional, but an older version of an installed one would leave its operations without a captcha -->
-    <dependency id="VirtoCommerce.AdminAngularJs" version="3.1108.0" optional="true" />
-    <dependency id="VirtoCommerce.AdminShell" version="3.1112.0" optional="true" />
-    <dependency id="VirtoCommerce.OTP" version="3.1005.0" optional="true" />
-    <dependency id="VirtoCommerce.ProfileExperienceApiModule" version="3.1036.0" optional="true" />
-    <dependency id="VirtoCommerce.Store" version="3.1023.0" optional="true" />
-    <dependency id="VirtoCommerce.Xapi" version="3.1040.0" optional="true" />
+    <!-- Before the release: AdminAngularJs 3.1108.0, AdminShell 3.1112.0, OTP 3.1005.0, ProfileExperienceApiModule 3.1037.0, Store 3.1023.0, Xapi 3.1040.0 -->
+    <dependency id="VirtoCommerce.AdminAngularJs" version="3.1108.0-pr-18-4ffb" optional="true" />
+    <dependency id="VirtoCommerce.AdminShell" version="3.1112.0-pr-34-d034" optional="true" />
+    <dependency id="VirtoCommerce.OTP" version="3.1005.0-pr-7-0287" optional="true" />
+    <dependency id="VirtoCommerce.ProfileExperienceApiModule" version="3.1037.0-pr-175-c915" optional="true" />
+    <dependency id="VirtoCommerce.Store" version="3.1022.0" optional="true" />
+    <dependency id="VirtoCommerce.Xapi" version="3.1040.0-alpha.256-vcst-7370" optional="true" />
   </dependencies>
 
   <title>Virto Commerce Captcha</title>
