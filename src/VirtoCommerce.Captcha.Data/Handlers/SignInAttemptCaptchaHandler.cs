@@ -32,7 +32,7 @@ public class SignInAttemptCaptchaHandler(
             return;
         }
 
-        if (!options.Value.Enabled)
+        if (!options.Value.Enabled || IsNotAnAttempt(message))
         {
             return;
         }
@@ -48,14 +48,18 @@ public class SignInAttemptCaptchaHandler(
         }
     }
 
+    /// <summary>
+    /// A sign-out proves no password, and "enter your code" follows a correct one.
+    /// The other reasons are counted even when the password was right: the caller only sees "failed", and a captcha that never comes would tell the difference.
+    /// </summary>
+    private static bool IsNotAnAttempt(UserSignInAttemptEvent message)
+    {
+        return message.SignInType == SignInType.Logout ||
+               (!message.Succeeded && message.FailureReason == SignInFailureReason.RequiresTwoFactor);
+    }
+
     private async Task CountAsync(UserSignInAttemptEvent message)
     {
-        if (message.Succeeded)
-        {
-            await failureCounter.ResetAccountAsync(message);
-            return;
-        }
-
         var settings = await settingsResolver.ResolveAsync(null, null);
         // The attempt does not name its store, so one store with a captcha is enough to count
         if (settings.Mode.EqualsMode(ModuleConstants.Modes.Off) && !await storeLookup.IsAnyStoreProtectedAsync())
@@ -63,6 +67,12 @@ public class SignInAttemptCaptchaHandler(
             return;
         }
 
-        await failureCounter.AddAsync(message, clientIpResolver.GetClientIp(httpContextAccessor.HttpContext), settings.Adaptive);
+        if (message.Succeeded)
+        {
+            await failureCounter.ResetAccountAsync(message.UserName);
+            return;
+        }
+
+        await failureCounter.AddAsync(message.UserName, clientIpResolver.GetClientIp(httpContextAccessor.HttpContext), settings.Adaptive);
     }
 }

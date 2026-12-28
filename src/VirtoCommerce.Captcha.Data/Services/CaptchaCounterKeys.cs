@@ -31,6 +31,8 @@ public static class CaptchaCounterKeys
     // One counter per operation: the caller names the store, so a key per store would let random store ids start fresh counters
     public static string RequestsPerOperation(string operation) => $"op:{operation}";
 
+    public static string RequestsPerOperationFromIp(string operation, string ip) => $"op:{operation}:ip:{NormalizeIp(ip)}";
+
     public static string InvalidTokenFromIp(string ip) => $"invalid:ip:{NormalizeIp(ip)}";
 
     /// <summary>
@@ -59,7 +61,11 @@ public static class CaptchaCounterKeys
         return new System.Net.IPAddress(bytes) + "/64";
     }
 
-    public static string UsedToken(string token) => $"token:{HashExact(token)}";
+    private const string UsedTokenPrefix = "token:";
+
+    public static string UsedToken(string token) => UsedTokenPrefix + HashExact(token);
+
+    public static bool IsUsedToken(string key) => key.StartsWith(UsedTokenPrefix, StringComparison.Ordinal);
 
     /// <summary>
     /// A login or e-mail: case and surrounding spaces do not make another account.

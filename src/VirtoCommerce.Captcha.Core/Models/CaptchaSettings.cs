@@ -16,7 +16,15 @@ public class CaptchaSettings
 
     public decimal MinScore { get; set; } = 0.5m;
 
-    public ISet<string> ProtectedOperations { get; set; } = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+    /// <summary>
+    /// The store whose settings and secret apply; null for the global ones.
+    /// </summary>
+    public string StoreId { get; set; }
+
+    /// <summary>
+    /// Marked operations that run without a captcha anyway.
+    /// </summary>
+    public ISet<string> ExcludedOperations { get; set; } = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
     public AdaptiveCaptchaSettings Adaptive { get; set; } = new();
 }
@@ -39,6 +47,9 @@ public class AdaptiveCaptchaSettings
     /// </summary>
     public int FailedSignInsTotalPerIp { get; set; } = 5;
 
+    /// <summary>
+    /// Also how many requests of one address count towards <see cref="RequestsPerOperationPerHour"/>.
+    /// </summary>
     public int RequestsPerIp { get; set; } = 10;
 
     public int MessagesPerAddress { get; set; } = 3;

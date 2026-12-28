@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 
 namespace VirtoCommerce.Captcha.Core.Models;
 
@@ -16,6 +17,16 @@ public class CaptchaOptions
     public bool Enabled { get; set; } = true;
 
     public int TimeoutSeconds { get; set; } = 5;
+
+    /// <summary>
+    /// The first part of every counter key in Redis. Give each application its own when several share one Redis.
+    /// </summary>
+    public string RedisKeyPrefix { get; set; } = "vc:captcha";
+
+    /// <summary>
+    /// Host names of the pages that may show the widget. When set, a token solved on another host is refused. Empty: only the provider's own domain list applies.
+    /// </summary>
+    public IList<string> AllowedHostnames { get; set; } = [];
 
     public CaptchaProviderOptions Turnstile { get; set; } = new();
 
@@ -53,7 +64,8 @@ public class CaptchaOptions
     private CaptchaProviderOptions GetStoreProviderOptions(string provider, string storeId)
     {
         return !string.IsNullOrEmpty(storeId) && Stores.TryGetValue(storeId, out var storeProviders)
-            ? storeProviders?.GetValueOrDefault(provider)
+            // The binder creates the inner dictionary, so its keys are case-sensitive
+            ? storeProviders?.FirstOrDefault(x => string.Equals(x.Key, provider, StringComparison.OrdinalIgnoreCase)).Value
             : null;
     }
 }

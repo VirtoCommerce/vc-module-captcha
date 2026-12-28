@@ -89,12 +89,15 @@ public static class ModuleConstants
                 DefaultValue = DefaultMinScore,
             };
 
-            public static SettingDescriptor ProtectedOperations { get; } = new()
+            /// <summary>
+            /// Every operation the code marks is protected; this setting holds the exceptions.
+            /// </summary>
+            public static SettingDescriptor ExcludedOperations { get; } = new()
             {
-                Name = "Captcha.ProtectedOperations",
+                Name = "Captcha.ExcludedOperations",
                 GroupName = "Captcha|General",
                 ValueType = SettingValueType.LongText,
-                DefaultValue = string.Join(", ", DefaultProtectedOperations),
+                DefaultValue = string.Empty,
             };
 
             public static IEnumerable<SettingDescriptor> AllGeneralSettings
@@ -105,7 +108,7 @@ public static class ModuleConstants
                     yield return Provider;
                     yield return SiteKey;
                     yield return MinScore;
-                    yield return ProtectedOperations;
+                    yield return ExcludedOperations;
                 }
             }
         }
@@ -265,20 +268,4 @@ public static class ModuleConstants
             }
         }
     }
-
-    /// <summary>
-    /// Operations protected out of the box: interactive sign-ins and the anonymous operations that create accounts or send e-mails.
-    /// The second sign-in step ("sign-in:mfa") is not here: it needs a token issued after a correct password and has its own attempt limits.
-    /// </summary>
-    public static IReadOnlyList<string> DefaultProtectedOperations { get; } =
-    [
-        "sign-in:password",
-        "sign-in:otp_email",
-        "sign-in:back-office",
-        "request-otp-code",
-        "request-password-reset",
-        "requestRegistration",
-        "sendPasswordResetEmail",
-        "sendVerifyEmail",
-    ];
 }

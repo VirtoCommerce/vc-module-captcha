@@ -2,7 +2,6 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
-using Microsoft.Extensions.Options;
 using VirtoCommerce.Captcha.Core;
 using VirtoCommerce.Captcha.Core.Models;
 using VirtoCommerce.Captcha.Core.Services;
@@ -15,17 +14,16 @@ namespace VirtoCommerce.Captcha.Data.Services;
 /// the back office sign-in included, so such settings must not be saved. The messages name what is missing and never contain a secret.
 /// </summary>
 public class CaptchaReadinessChecker(
-    CaptchaSettingsResolver settingsResolver,
+    ICaptchaSettingsResolver settingsResolver,
     ICaptchaStoreLookup storeLookup,
-    IEnumerable<ICaptchaProvider> providers,
-    IOptions<CaptchaOptions> options)
+    IEnumerable<ICaptchaProvider> providers)
 {
     /// <summary>
     /// What is wrong with the saved settings now, for the platform and for each store with settings of its own.
     /// </summary>
     public async Task<IList<string>> GetProblemsAsync()
     {
-        var problems = new List<string> { GetProblem(await settingsResolver.ResolveAsync(null, null), null) };
+        var problems = new List<string> { GetProblem(await settingsResolver.ResolveAsync(null, null, []), null) };
         foreach (var storeId in await storeLookup.GetStoresWithOwnSettingsAsync())
         {
             problems.Add(GetProblem(await ResolveStoreAsync(storeId, []), storeId));
@@ -41,7 +39,7 @@ public class CaptchaReadinessChecker(
     public async Task<string> GetProblemOfChangeAsync(IReadOnlyCollection<ObjectSettingEntry> changes)
     {
         var globalAfter = await settingsResolver.ResolveAsync(null, null, changes);
-        var globalBefore = await settingsResolver.ResolveAsync(null, null);
+        var globalBefore = await settingsResolver.ResolveAsync(null, null, []);
 
         var problem = HasSameProvider(globalBefore, globalAfter) && globalBefore.Mode.EqualsMode(globalAfter.Mode)
             ? null
@@ -123,52 +121,11 @@ public class CaptchaReadinessChecker(
     private string GetMissing(CaptchaSettings settings, string storeId)
     {
         var name = settings.Provider;
-        if (!providers.Any(x => string.Equals(x.Name, name, StringComparison.OrdinalIgnoreCase)))
-        {
-            return $"the provider \"{name}\" is not available. Choose another one in Captcha.Provider.";
-        }
+        var provider = providers.LastOrDefault(x => string.Equals(x.Name, name, StringComparison.OrdinalIgnoreCase));
 
-        switch (name)
-        {
-            case ModuleConstants.Providers.Simulator:
-                return options.Value.Simulator.Enabled
-                    ? null
-                    : "the Simulator provider is for tests and is turned off. Choose another provider, or set Captcha:Simulator:Enabled in the application settings of a test installation.";
-
-            case ModuleConstants.Providers.Altcha:
-                return GetMissingAltchaKey(options.Value.GetProviderOptions(name, storeId)?.SecretKey);
-
-            case ModuleConstants.Providers.Turnstile or ModuleConstants.Providers.ReCaptchaV3 or ModuleConstants.Providers.HCaptcha:
-                return GetMissingKeys(name, settings.SiteKey, options.Value.GetProviderOptions(name, storeId)?.SecretKey);
-
-            default:
-                // A provider of another module: only that module knows what it needs
-                return null;
-        }
-    }
-
-    private static string GetMissingKeys(string name, string siteKey, string secretKey)
-    {
-        if (string.IsNullOrWhiteSpace(siteKey))
-        {
-            return $"the provider {name} has no site key. Set the site key from the provider's dashboard.";
-        }
-
-        return string.IsNullOrWhiteSpace(secretKey)
-            ? $"the provider {name} has no secret key. Set Captcha:{name}:SecretKey in the application settings and restart the platform."
-            : null;
-    }
-
-    private static string GetMissingAltchaKey(string secretKey)
-    {
-        if (string.IsNullOrWhiteSpace(secretKey))
-        {
-            return "the provider Altcha has no key to sign its tasks. Set Captcha:Altcha:SecretKey in the application settings and restart the platform.";
-        }
-
-        return secretKey.Length < AltchaOptions.MinSecretKeyLength
-            ? $"the key in Captcha:Altcha:SecretKey is too short. Set at least {AltchaOptions.MinSecretKeyLength} random characters and restart the platform."
-            : null;
+        return provider == null
+            ? $"the provider \"{name}\" is not available. Choose another one in Captcha.Provider."
+            : provider.GetProblem(settings.SiteKey, storeId);
     }
 
     private static bool HasSameProvider(CaptchaSettings x, CaptchaSettings y)

@@ -12,11 +12,12 @@ namespace VirtoCommerce.Captcha.Data.Services;
 /// </summary>
 public class MemoryCaptchaCounterStore(TimeProvider timeProvider) : ICaptchaCounterStore
 {
-    private const int _maxCounters = 200_000;
     private static readonly TimeSpan _pruneInterval = TimeSpan.FromMinutes(1);
 
     private readonly ConcurrentDictionary<string, Counter> _counters = new(StringComparer.Ordinal);
     private long _nextPruneTicks;
+
+    internal int MaxCounters { get; init; } = 200_000;
 
     public Task<long> IncrementAsync(string key, TimeSpan window)
     {
@@ -45,6 +46,7 @@ public class MemoryCaptchaCounterStore(TimeProvider timeProvider) : ICaptchaCoun
     /// <summary>
     /// Removes expired counters at most once a minute, by one caller. Past the hard cap even live ones go: memory stays bounded
     /// when someone floods the counters with made-up addresses, at the price of forgetting what was counted.
+    /// Used tokens stay, otherwise a flood would let them pass again; each of them took a solved captcha, so they cannot be the flood.
     /// </summary>
     private void PruneIfDue(DateTimeOffset now)
     {
@@ -62,9 +64,15 @@ public class MemoryCaptchaCounterStore(TimeProvider timeProvider) : ICaptchaCoun
             }
         }
 
-        if (_counters.Count > _maxCounters)
+        if (_counters.Count > MaxCounters)
         {
-            _counters.Clear();
+            foreach (var pair in _counters)
+            {
+                if (!CaptchaCounterKeys.IsUsedToken(pair.Key))
+                {
+                    _counters.TryRemove(pair.Key, out _);
+                }
+            }
         }
     }
 

@@ -2,6 +2,7 @@ using System;
 using System.Globalization;
 using System.Threading;
 using System.Threading.Tasks;
+using Microsoft.Extensions.Options;
 using VirtoCommerce.Captcha.Core;
 using VirtoCommerce.Captcha.Core.Models;
 using VirtoCommerce.Captcha.Core.Services;
@@ -14,7 +15,7 @@ namespace VirtoCommerce.Captcha.Data.Providers;
 /// A suffix after a second colon makes a token unique ("pass:42"), so the used-token check can be tested too.
 /// Works only when Captcha:Simulator:Enabled is true in the application settings.
 /// </summary>
-public class SimulatorCaptchaProvider : ICaptchaProvider
+public class SimulatorCaptchaProvider(IOptions<CaptchaOptions> options) : ICaptchaProvider
 {
     public const string SiteKey = "simulator";
 
@@ -22,8 +23,22 @@ public class SimulatorCaptchaProvider : ICaptchaProvider
 
     public bool HasScore => true;
 
+    public string GetSiteKey(string configuredSiteKey, string storeId) => SiteKey;
+
+    public string GetProblem(string siteKey, string storeId)
+    {
+        return options.Value.Simulator.Enabled
+            ? null
+            : "the Simulator provider is for tests and is turned off. Choose another provider, or set Captcha:Simulator:Enabled in the application settings of a test installation.";
+    }
+
     public Task<CaptchaVerification> VerifyAsync(CaptchaVerificationRequest request, CancellationToken cancellationToken)
     {
+        if (!options.Value.Simulator.Enabled)
+        {
+            return Task.FromResult(CaptchaVerification.ProviderUnavailable("simulator-disabled"));
+        }
+
         var parts = (request.Token ?? string.Empty).Split(':');
         var kind = parts[0].ToLowerInvariant();
 

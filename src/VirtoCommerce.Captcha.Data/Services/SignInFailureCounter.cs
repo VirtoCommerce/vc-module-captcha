@@ -1,21 +1,17 @@
 using System;
-using System.Collections.Generic;
-using System.Linq;
 using System.Threading.Tasks;
-using Microsoft.AspNetCore.Identity;
 using VirtoCommerce.Captcha.Core.Models;
 using VirtoCommerce.Captcha.Core.Services;
-using VirtoCommerce.Platform.Core.Security;
-using VirtoCommerce.Platform.Core.Security.SignInLog;
 
 namespace VirtoCommerce.Captcha.Data.Services;
 
 /// <summary>
-/// The counters of failed sign-ins: per account, per address and in total.
+/// The counters of failed sign-ins: per account, per address and in total. An account is counted by the name that was typed.
+/// Counting its login and e-mail together would tell an anonymous caller which names belong to a real account.
 /// </summary>
-public class SignInFailureCounter(ICaptchaCounterStore counters, Func<UserManager<ApplicationUser>> userManagerFactory)
+public class SignInFailureCounter(ICaptchaCounterStore counters)
 {
-    public async Task AddAsync(UserSignInAttemptEvent attempt, string clientIp, AdaptiveCaptchaSettings settings)
+    public async Task AddAsync(string userName, string clientIp, AdaptiveCaptchaSettings settings)
     {
         var window = settings.Window > TimeSpan.Zero ? settings.Window : TimeSpan.FromMinutes(15);
 
@@ -26,36 +22,8 @@ public class SignInFailureCounter(ICaptchaCounterStore counters, Func<UserManage
             await counters.IncrementAsync(CaptchaCounterKeys.FailedSignInsTotal, window);
         }
 
-        foreach (var key in await GetAccountKeysAsync(attempt))
-        {
-            await counters.IncrementAsync(key, window);
-        }
+        await counters.IncrementAsync(CaptchaCounterKeys.FailedSignInsPerAccount(userName), window);
     }
 
-    public async Task ResetAccountAsync(UserSignInAttemptEvent attempt)
-    {
-        foreach (var key in await GetAccountKeysAsync(attempt))
-        {
-            await counters.ResetAsync(key);
-        }
-    }
-
-    /// <summary>
-    /// The platform accepts both the login and the e-mail of an account. A failure counts under both, so switching between them
-    /// gives no extra attempts. The check itself reads only the typed name: it runs before the account is looked up.
-    /// </summary>
-    private async Task<IList<string>> GetAccountKeysAsync(UserSignInAttemptEvent attempt)
-    {
-        var names = new List<string> { attempt.UserName };
-
-        if (!string.IsNullOrEmpty(attempt.UserId))
-        {
-            using var userManager = userManagerFactory();
-            var user = await userManager.FindByIdAsync(attempt.UserId);
-            names.Add(user?.UserName);
-            names.Add(user?.Email);
-        }
-
-        return names.Where(x => !string.IsNullOrWhiteSpace(x)).Select(CaptchaCounterKeys.FailedSignInsPerAccount).Distinct().ToList();
-    }
+    public Task ResetAccountAsync(string userName) => counters.ResetAsync(CaptchaCounterKeys.FailedSignInsPerAccount(userName));
 }

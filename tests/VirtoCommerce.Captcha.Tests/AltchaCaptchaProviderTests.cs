@@ -122,6 +122,7 @@ public class AltchaCaptchaProviderTests
     public async Task AStoreWithItsOwnKey_IsNamedInTheSiteKey_AndTakesOnlyItsOwnTasks()
     {
         _fixture.Options.Stores["B2B-store"] = new() { [ModuleConstants.Providers.Altcha] = new CaptchaProviderOptions { SecretKey = StoreKey } };
+        _fixture.Settings.StoreId = "B2B-store";
         var refusal = await _fixture.CreateGuard().CheckAsync(Registration(), TestContext.Current.CancellationToken);
 
         Assert.Equal("altcha:B2B-store", refusal.SiteKey);

@@ -20,6 +20,9 @@ public abstract class SiteverifyCaptchaProvider(IHttpClientFactory httpClientFac
 {
     public const string HttpClientName = "VirtoCommerce.Captcha";
 
+    // The providers' tokens take up to a few thousand characters; anything longer is junk and is not sent on
+    private const int MaxTokenLength = 10_000;
+
     // Answers that mean our own configuration is wrong: the token cannot be judged, so the request is refused as "unavailable" and the log says why
     private static readonly HashSet<string> _configurationErrors = new(StringComparer.OrdinalIgnoreCase)
     {
@@ -30,18 +33,41 @@ public abstract class SiteverifyCaptchaProvider(IHttpClientFactory httpClientFac
 
     public virtual bool HasScore => false;
 
+    public virtual bool IsActionRequired => false;
+
     protected abstract string DefaultVerifyUrl { get; }
 
     protected virtual void AddParameters(IDictionary<string, string> parameters, CaptchaVerificationRequest request)
     {
     }
 
-    public async Task<CaptchaVerification> VerifyAsync(CaptchaVerificationRequest request, CancellationToken cancellationToken)
+    public virtual string GetSecretKey(string storeId) => options.Value.GetProviderOptions(Name, storeId)?.SecretKey;
+
+    public virtual string GetSiteKey(string configuredSiteKey, string storeId) => configuredSiteKey;
+
+    public virtual string GetProblem(string siteKey, string storeId)
+    {
+        if (string.IsNullOrWhiteSpace(siteKey))
+        {
+            return $"the provider {Name} has no site key. Set the site key from the provider's dashboard.";
+        }
+
+        return string.IsNullOrWhiteSpace(GetSecretKey(storeId))
+            ? $"the provider {Name} has no secret key. Set Captcha:{Name}:SecretKey in the application settings and restart the platform."
+            : null;
+    }
+
+    public virtual async Task<CaptchaVerification> VerifyAsync(CaptchaVerificationRequest request, CancellationToken cancellationToken)
     {
         if (string.IsNullOrEmpty(request.SecretKey))
         {
             logger.LogError("Captcha provider {Provider} has no secret key. Set Captcha:{Provider}:SecretKey in the application settings.", Name, Name);
             return CaptchaVerification.ProviderUnavailable("missing-input-secret");
+        }
+
+        if (request.Token?.Length > MaxTokenLength)
+        {
+            return CaptchaVerification.Failed("invalid-input-response");
         }
 
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);

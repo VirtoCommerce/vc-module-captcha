@@ -16,11 +16,10 @@ public static class AltchaSiteKey
     /// <summary>
     /// A store is named only when it has a key of its own.
     /// </summary>
-    public static string Create(CaptchaOptions options, string scopeType, string scopeId)
+    public static string Create(CaptchaOptions options, string storeId)
     {
-        var isStore = string.Equals(scopeType, ModuleConstants.StoreSettingsType, StringComparison.OrdinalIgnoreCase) && !string.IsNullOrEmpty(scopeId);
-        return isStore && !ReferenceEquals(options.GetProviderOptions(ModuleConstants.Providers.Altcha, scopeId), options.Altcha)
-            ? StorePrefix + scopeId
+        return !string.IsNullOrEmpty(storeId) && !ReferenceEquals(options.GetProviderOptions(ModuleConstants.Providers.Altcha, storeId), options.Altcha)
+            ? StorePrefix + storeId
             : Global;
     }
 

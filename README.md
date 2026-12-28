@@ -36,6 +36,13 @@ The module implements the captcha contracts of the platform. Without the module 
 
 A mode other than `Off` is saved only when the provider is ready, so a half-finished setup cannot lock people out. The refusal names what is missing. `Off` can always be saved. The same check runs when a store is saved: a refused provider leaves the whole store unchanged. If the mode is forced through configuration, the platform writes an error to the log at startup instead.
 
+| Application setting | Default | Meaning |
+|---|---|---|
+| `Captcha:Enabled` | true | false turns captcha off everywhere |
+| `Captcha:TimeoutSeconds` | 5 | how long to wait for the provider |
+| `Captcha:AllowedHostnames` | empty | host names that may show the widget: a token solved on another host is refused |
+| `Captcha:RedisKeyPrefix` | `vc:captcha` | give each application its own when several share one Redis |
+
 `Captcha:Enabled = false` in the application settings turns captcha off everywhere, whatever the settings say.
 
 ### ALTCHA
@@ -72,23 +79,43 @@ Any one is enough. The counts are kept for `Captcha.Adaptive.WindowMinutes` (15)
 
 | Setting `Captcha.Adaptive.*` | Default | Counts |
 |---|---|---|
-| `FailedSignInsPerAccount` | 3 | failed sign-ins to one account, by its login or its e-mail, from any address |
+| `FailedSignInsPerAccount` | 3 | failed sign-ins with one typed login or e-mail, from any address |
 | `FailedSignInsPerIp` | 10 | failed sign-ins from one address |
 | `FailedSignInsTotal` | 100 | failed sign-ins across all accounts: one password tried on many accounts from many addresses |
 | `FailedSignInsTotalPerIp` | 5 | how much one address can add to that total, so a single source cannot turn the check on for everyone |
 | `RequestsPerIp` | 10 | protected requests from one address |
 | `MessagesPerAddress` | 3 | e-mails to one address |
-| `RequestsPerOperationPerHour` | 300 | one operation, per hour |
+| `RequestsPerOperationPerHour` | 300 | one operation other than a sign-in, per hour, from all addresses; one address adds at most `RequestsPerIp` to it |
 
 A token rejected shortly before from the same address is a signal too.
 
-Several platform instances share the counts only through Redis. Without it each instance counts on its own.
+In `Report` and `Adaptive` the log names each signal with its value and limit, for example `requests-per-ip 11/10`. The log gets at most one record a minute per operation and result, with the number of the ones left out. The `captcha.validations` metric counts every decision.
 
-If the platform runs behind a proxy, set `ForwardedHeaders:KnownProxies` or `KnownIPNetworks`. Otherwise a client can make up its address and avoid the limits per address.
+### Redis
+
+Several platform instances share the counts only through Redis, version **7.0 or newer**. Azure Cache for Redis (6.0) is too old, Azure Managed Redis fits.
+
+| Situation | What happens |
+|---|---|
+| no Redis | each instance counts in its own memory |
+| Redis older than 7.0 | an error in the log at startup; each instance counts in its own memory |
+| Redis stops answering | after a quarter of a second the instance counts in its own memory and tries Redis again every 5 seconds. Until then a limit works per instance, and one solved captcha could pass once on each instance |
+
+### Behind a proxy
+
+The limits per address need the real address of the visitor:
+
+1. Set the environment variable `ASPNETCORE_FORWARDEDHEADERS_ENABLED=true`. Without it the platform sees only the proxy, so all visitors share one address and a few robots turn the check on for everyone. The proxy lists below are not read either.
+2. Set `ForwardedHeaders:KnownProxies` or `KnownIPNetworks`. Otherwise a client can make up its address and avoid the limits.
+3. With a CDN in front of the ingress, let the ingress trust `X-Forwarded-For` only from the CDN's address ranges.
 
 ## Stores
 
-A store can choose a stricter mode, another provider and its own site key in the store settings. It cannot loosen the platform's mode. A store with its own provider account has its own secret:
+A store can choose a stricter mode, another provider and its own site key in the store settings. It cannot loosen the platform's mode. The platform's site key is inherited only together with the platform's provider.
+
+A request that should name its store but does not gets the strictest mode any store has. Other instances notice a store's first captcha setting within a minute.
+
+A store with its own provider account has its own secret:
 
 ```json
 {
@@ -106,7 +133,24 @@ A client sends the token in the `X-Captcha-Token` header (or the `captcha_token`
 
 For ALTCHA the widget gets its task from `GET /api/captcha/altcha/challenge?operation={action}&siteKey={siteKey}`, both values taken from the refusal. A solved task is accepted for that operation only.
 
-To protect an operation of your own, put `[CaptchaProtected("my-operation")]` on the endpoint and add the name to the `Captcha.ProtectedOperations` setting.
+### Protect an operation of your own
+
+| Where | How |
+|---|---|
+| REST | `[CaptchaProtected("my-operation", SubjectParameter = "request.Email")]` on the action |
+| GraphQL | `.RequireCaptcha(...)` on the field, see the Experience API module |
+| a grant type of `/connect/token` | the handler implements `IInteractiveGrantTypeHandler`; the operation is `sign-in:<grant type>` |
+
+A marked operation is protected at once. An administrator can take it out with the `Captcha.ExcludedOperations` setting. The subject is the login or e-mail the request acts on: the same one the operation uses, otherwise the limits are counted for somebody else.
+
+### Add a provider
+
+Register an implementation of `ICaptchaProvider`. For a service with the usual siteverify protocol, derive from `SiteverifyCaptchaProvider`. The back offices and the storefront need a widget for it too.
+
+### Known limits
+
+- **HTTP Basic** has no way to show a captcha, so requests with an `Authorization: Basic` header are not checked. The account lockout works there, and the failures count towards the adaptive signals. Turn Basic off where it is not needed.
+- The second step of a two-factor sign-in is not checked: it needs a token issued after a correct password and has its own limits.
 
 | Permission | Allows an authenticated caller to |
 |---|---|

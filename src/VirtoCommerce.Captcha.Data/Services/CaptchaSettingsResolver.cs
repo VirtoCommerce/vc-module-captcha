@@ -10,26 +10,89 @@ using static VirtoCommerce.Captcha.Core.ModuleConstants;
 
 namespace VirtoCommerce.Captcha.Data.Services;
 
-public class CaptchaSettingsResolver(ISettingsManager settingsManager) : ICaptchaSettingsResolver
+public class CaptchaSettingsResolver(ISettingsManager settingsManager, ICaptchaStoreLookup storeLookup) : ICaptchaSettingsResolver
 {
     private static readonly char[] _separators = [',', ';', ' ', '\n', '\r', '\t'];
 
-    public Task<CaptchaSettings> ResolveAsync(string scopeType, string scopeId) => ResolveAsync(scopeType, scopeId, []);
+    public async Task<CaptchaSettings> ResolveAsync(string scopeType, string scopeId)
+    {
+        var global = await LoadGlobalAsync([]);
+        if (!IsStore(scopeType))
+        {
+            return global;
+        }
+
+        var stores = await storeLookup.GetRememberedStoresAsync();
+        if (string.IsNullOrEmpty(scopeId))
+        {
+            return await GetStrictestAsync(global, stores);
+        }
+
+        // The caller names the store. Only a known id is looked up: the settings manager remembers every id it is asked about,
+        // so made-up ones would fill the memory. A store without settings of its own gets what configuration gives to every store
+        var storeId = stores.FirstOrDefault(x => string.Equals(x, scopeId, StringComparison.OrdinalIgnoreCase));
+        return await ApplyStoreAsync(global, storeId, []);
+    }
+
+    public async Task<CaptchaSettings> ResolveAsync(string scopeType, string scopeId, IReadOnlyCollection<ObjectSettingEntry> pending)
+    {
+        var global = await LoadGlobalAsync(pending);
+
+        return IsStore(scopeType) && !string.IsNullOrEmpty(scopeId)
+            ? await ApplyStoreAsync(global, scopeId, pending)
+            : global;
+    }
 
     /// <summary>
-    /// The settings as they will be once <paramref name="pending"/> is saved. A pending entry without a value resets the setting to its default.
+    /// The request did not say which store it is for, so it gets the strictest mode any store has: leaving the store out must not be a way around it.
+    /// The provider, site key and secret come from the store that has this mode.
     /// </summary>
-    public async Task<CaptchaSettings> ResolveAsync(string scopeType, string scopeId, IReadOnlyCollection<ObjectSettingEntry> pending)
+    private async Task<CaptchaSettings> GetStrictestAsync(CaptchaSettings global, IEnumerable<string> stores)
+    {
+        var strictest = await ApplyStoreAsync(global, null, []);
+        foreach (var storeId in stores.Order(StringComparer.OrdinalIgnoreCase))
+        {
+            var settings = await ApplyStoreAsync(global, storeId, []);
+            if (GetStrictness(settings.Mode) > GetStrictness(strictest.Mode))
+            {
+                strictest = settings;
+            }
+        }
+
+        return strictest;
+    }
+
+    private async Task<CaptchaSettings> ApplyStoreAsync(CaptchaSettings global, string storeId, IReadOnlyCollection<ObjectSettingEntry> pending)
+    {
+        var store = await LoadAsync(Settings.Store.AllStoreSettings, StoreSettingsType, storeId, pending);
+        var provider = Override(global.Provider, GetString(store, Settings.Store.Provider));
+        // A site key belongs to one provider: the platform's key means nothing to another one
+        var inheritedSiteKey = string.Equals(provider, global.Provider, StringComparison.OrdinalIgnoreCase) ? global.SiteKey : null;
+
+        return new CaptchaSettings
+        {
+            StoreId = storeId,
+            // A store can only make the check stricter: the caller names the store, so a looser store mode would be a way around the global one
+            Mode = Strictest(global.Mode, GetString(store, Settings.Store.Mode)),
+            Provider = provider,
+            SiteKey = Override(inheritedSiteKey, GetString(store, Settings.Store.SiteKey)),
+            MinScore = global.MinScore,
+            ExcludedOperations = global.ExcludedOperations,
+            Adaptive = global.Adaptive,
+        };
+    }
+
+    private async Task<CaptchaSettings> LoadGlobalAsync(IReadOnlyCollection<ObjectSettingEntry> pending)
     {
         var global = await LoadAsync(Settings.General.AllGeneralSettings.Concat(Settings.Adaptive.AllAdaptiveSettings), null, null, pending);
 
-        var result = new CaptchaSettings
+        return new CaptchaSettings
         {
             Mode = GetString(global, Settings.General.Mode),
             Provider = GetString(global, Settings.General.Provider),
             SiteKey = GetString(global, Settings.General.SiteKey),
             MinScore = Convert.ToDecimal(global[Settings.General.MinScore.Name], CultureInfo.InvariantCulture),
-            ProtectedOperations = ParseOperations(GetString(global, Settings.General.ProtectedOperations)),
+            ExcludedOperations = ParseOperations(GetString(global, Settings.General.ExcludedOperations)),
             Adaptive = new AdaptiveCaptchaSettings
             {
                 Window = TimeSpan.FromMinutes(GetInt(global, Settings.Adaptive.WindowMinutes)),
@@ -42,19 +105,6 @@ public class CaptchaSettingsResolver(ISettingsManager settingsManager) : ICaptch
                 RequestsPerOperationPerHour = GetInt(global, Settings.Adaptive.RequestsPerOperationPerHour),
             },
         };
-
-        if (string.Equals(scopeType, StoreSettingsType, StringComparison.OrdinalIgnoreCase) && !string.IsNullOrEmpty(scopeId))
-        {
-            // An unknown store has no values of its own: every setting reads as its default ("Inherit" or empty), so the global settings apply
-            var store = await LoadAsync(Settings.Store.AllStoreSettings, StoreSettingsType, scopeId, pending);
-
-            // A store can only make the check stricter: the caller names the store, so a looser store mode would be a way around the global one
-            result.Mode = Strictest(result.Mode, GetString(store, Settings.Store.Mode));
-            result.Provider = Override(result.Provider, GetString(store, Settings.Store.Provider));
-            result.SiteKey = Override(result.SiteKey, GetString(store, Settings.Store.SiteKey));
-        }
-
-        return result;
     }
 
     public static ISet<string> ParseOperations(string value)
@@ -66,10 +116,12 @@ public class CaptchaSettingsResolver(ISettingsManager settingsManager) : ICaptch
 
     public static string Strictest(string globalMode, string storeMode)
     {
-        var global = Array.FindIndex(_modeStrictness, x => string.Equals(x, globalMode, StringComparison.OrdinalIgnoreCase));
-        var store = Array.FindIndex(_modeStrictness, x => string.Equals(x, storeMode, StringComparison.OrdinalIgnoreCase));
-        return store > global ? _modeStrictness[store] : globalMode;
+        return GetStrictness(storeMode) > GetStrictness(globalMode) ? _modeStrictness[GetStrictness(storeMode)] : globalMode;
     }
+
+    private static int GetStrictness(string mode) => Array.FindIndex(_modeStrictness, x => string.Equals(x, mode, StringComparison.OrdinalIgnoreCase));
+
+    private static bool IsStore(string scopeType) => string.Equals(scopeType, StoreSettingsType, StringComparison.OrdinalIgnoreCase);
 
     private static string Override(string globalValue, string storeValue)
     {

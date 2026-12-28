@@ -3,12 +3,9 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
-using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
-using VirtoCommerce.Captcha.Core;
 using VirtoCommerce.Captcha.Core.Models;
 using VirtoCommerce.Captcha.Core.Services;
-using VirtoCommerce.Captcha.Data.Providers;
 using VirtoCommerce.Platform.Core.Security.Captcha;
 
 namespace VirtoCommerce.Captcha.Data.Services;
@@ -20,24 +17,34 @@ public class CaptchaTokenVerifier(
     IEnumerable<ICaptchaProvider> providers,
     ICaptchaCounterStore counters,
     IOptions<CaptchaOptions> options,
-    ILogger<CaptchaTokenVerifier> logger)
+    CaptchaDecisionLog decisionLog)
 {
     private const string UsedTokenMessage = "The captcha token was used before.";
 
     private static readonly TimeSpan _usedTokenLifetime = TimeSpan.FromMinutes(10);
 
     /// <summary>
+    /// The key the widget gets for these settings.
+    /// </summary>
+    public string GetSiteKey(CaptchaSettings settings)
+    {
+        var provider = FindProvider(settings.Provider);
+        return provider == null ? settings.SiteKey : provider.GetSiteKey(settings.SiteKey, settings.StoreId);
+    }
+
+    /// <summary>
     /// Returns the status and, for a refusal, the reason. The secret key of <paramref name="verificationRequest"/> is filled in here.
     /// </summary>
-    public async Task<(CaptchaCheckStatus Status, string Message)> VerifyAsync(CaptchaRequest request, CaptchaSettings settings, CaptchaVerificationRequest verificationRequest, string action, CancellationToken cancellationToken)
+    public async Task<(CaptchaCheckStatus Status, string Message)> VerifyAsync(CaptchaSettings settings, CaptchaVerificationRequest verificationRequest, string action, CancellationToken cancellationToken)
     {
         var provider = FindProvider(settings.Provider);
         if (provider == null)
         {
+            decisionLog.ProviderMissing(settings.Provider);
             return (CaptchaCheckStatus.Unavailable, "The captcha provider is not configured.");
         }
 
-        verificationRequest.SecretKey = GetSecretKey(provider, request);
+        verificationRequest.SecretKey = provider.GetSecretKey(settings.StoreId);
 
         // A token works once. Test secrets accept one fixed dummy token for everyone, so the check would refuse every second test request.
         // Only accepted tokens are remembered: a junk token never takes room in the counters
@@ -74,24 +81,10 @@ public class CaptchaTokenVerifier(
 
     private ICaptchaProvider FindProvider(string name)
     {
-        var provider = providers.LastOrDefault(x => string.Equals(x.Name, name, StringComparison.OrdinalIgnoreCase));
-        if (provider != null && (provider is not SimulatorCaptchaProvider || options.Value.Simulator.Enabled))
-        {
-            return provider;
-        }
-
-        logger.LogError("Captcha provider {Provider} is not available. Check the Captcha.Provider setting{Hint}.",
-            name, name == ModuleConstants.Providers.Simulator ? " and Captcha:Simulator:Enabled in the application settings" : string.Empty);
-        return null;
+        return providers.LastOrDefault(x => string.Equals(x.Name, name, StringComparison.OrdinalIgnoreCase));
     }
 
-    private string GetSecretKey(ICaptchaProvider provider, CaptchaRequest request)
-    {
-        var storeId = string.Equals(request.ScopeType, ModuleConstants.StoreSettingsType, StringComparison.OrdinalIgnoreCase) ? request.ScopeId : null;
-        return options.Value.GetProviderOptions(provider.Name, storeId)?.SecretKey;
-    }
-
-    private static (CaptchaCheckStatus Status, string Message) Judge(ICaptchaProvider provider, CaptchaVerification verification, CaptchaSettings settings, string action, bool isTestSecret)
+    private (CaptchaCheckStatus Status, string Message) Judge(ICaptchaProvider provider, CaptchaVerification verification, CaptchaSettings settings, string action, bool isTestSecret)
     {
         if (verification.Unavailable)
         {
@@ -108,6 +101,11 @@ public class CaptchaTokenVerifier(
             return (CaptchaCheckStatus.Invalid, "The captcha token was issued for another action.");
         }
 
+        if (!IsFromAllowedHost(verification, isTestSecret))
+        {
+            return (CaptchaCheckStatus.Invalid, "The captcha token was solved on another host.");
+        }
+
         // A scoring provider without a score (a v2 secret configured for v3, for example) does not pass
         if (provider.HasScore && (!verification.Score.HasValue || verification.Score.Value < settings.MinScore))
         {
@@ -117,10 +115,18 @@ public class CaptchaTokenVerifier(
         return (CaptchaCheckStatus.Passed, null);
     }
 
+    // Test secrets answer with a made-up host; a provider without a host (ALTCHA) has nothing to compare
+    private bool IsFromAllowedHost(CaptchaVerification verification, bool isTestSecret)
+    {
+        var allowed = options.Value.AllowedHostnames;
+        return isTestSecret || allowed is not { Count: > 0 } || string.IsNullOrEmpty(verification.Hostname) ||
+               allowed.Contains(verification.Hostname, StringComparer.OrdinalIgnoreCase);
+    }
+
     // A token is bound to the operation it was issued for. Test secrets return no action, so the check is skipped only for them
     private static bool IsIssuedFor(string action, ICaptchaProvider provider, CaptchaVerification verification, bool isTestSecret)
     {
-        var actionRequired = provider.Name is ModuleConstants.Providers.Turnstile or ModuleConstants.Providers.ReCaptchaV3 or ModuleConstants.Providers.Altcha && !isTestSecret;
+        var actionRequired = provider.IsActionRequired && !isTestSecret;
         if (!actionRequired && string.IsNullOrEmpty(verification.Action))
         {
             return true;

@@ -30,12 +30,31 @@ public class AltchaCaptchaProvider(IOptions<CaptchaOptions> options, TimeProvide
 
     public bool HasScore => false;
 
+    public bool IsActionRequired => true;
+
+    public string GetSecretKey(string storeId) => options.Value.GetProviderOptions(Name, storeId)?.SecretKey;
+
+    public string GetSiteKey(string configuredSiteKey, string storeId) => AltchaSiteKey.Create(options.Value, storeId);
+
+    public string GetProblem(string siteKey, string storeId)
+    {
+        var secretKey = GetSecretKey(storeId);
+        if (string.IsNullOrWhiteSpace(secretKey))
+        {
+            return "the provider Altcha has no key to sign its tasks. Set Captcha:Altcha:SecretKey in the application settings and restart the platform.";
+        }
+
+        return IsUsable(secretKey)
+            ? null
+            : $"the key in Captcha:Altcha:SecretKey is too short. Set at least {AltchaOptions.MinSecretKeyLength} random characters and restart the platform.";
+    }
+
     /// <summary>
     /// A new task for the operation as JSON for the widget, or null when ALTCHA has no usable key.
     /// </summary>
     public string CreateTask(string siteKey, string action)
     {
-        var secretKey = options.Value.GetProviderOptions(Name, AltchaSiteKey.GetStoreId(siteKey))?.SecretKey;
+        var secretKey = GetSecretKey(AltchaSiteKey.GetStoreId(siteKey));
         if (!IsUsable(secretKey))
         {
             return null;

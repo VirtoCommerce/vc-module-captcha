@@ -3,6 +3,7 @@ using System.Linq;
 using System.Threading.Tasks;
 using Moq;
 using VirtoCommerce.Captcha.Core;
+using VirtoCommerce.Captcha.Core.Services;
 using VirtoCommerce.Captcha.Data.Services;
 using VirtoCommerce.Platform.Core.Settings;
 using Xunit;
@@ -38,7 +39,7 @@ public class CaptchaSettingsResolverTests
         Assert.Equal(ModuleConstants.Modes.Adaptive, settings.Mode);
         Assert.Equal("global-site-key", settings.SiteKey);
         Assert.Equal(0.5m, settings.MinScore);
-        Assert.Contains("requestRegistration", settings.ProtectedOperations);
+        Assert.Empty(settings.ExcludedOperations);
         Assert.Equal(3, settings.Adaptive.FailedSignInsPerAccount);
     }
 
@@ -54,7 +55,8 @@ public class CaptchaSettingsResolverTests
 
         Assert.Equal(ModuleConstants.Modes.Adaptive, b2b.Mode);
         Assert.Equal(ModuleConstants.Providers.HCaptcha, b2b.Provider);
-        Assert.Equal("global-site-key", b2b.SiteKey);
+        // The platform's site key is a Turnstile one: it means nothing to hCaptcha
+        Assert.Null(b2b.SiteKey);
     }
 
     [Theory]
@@ -104,13 +106,54 @@ public class CaptchaSettingsResolverTests
         Assert.Contains("REQUESTREGISTRATION", operations);
     }
 
+    [Fact]
+    public async Task UnknownStores_AreNeverAskedAbout()
+    {
+        var resolver = CreateResolver();
+
+        await resolver.ResolveAsync("Store", "made-up-1");
+        await resolver.ResolveAsync("Store", new string('x', 100_000));
+        await resolver.ResolveAsync("Store", "ELECTRONICS");
+
+        Assert.Equal([null, "Electronics"], _requestedStores.Distinct());
+    }
+
+    [Fact]
+    public async Task ARequestWithoutItsStore_GetsTheStrictestStore_WithItsKeyAndId()
+    {
+        var settings = await CreateResolver().ResolveAsync("Store", "");
+
+        Assert.Equal(ModuleConstants.Modes.Always, settings.Mode);
+        Assert.Equal("Electronics", settings.StoreId);
+        Assert.Equal("electronics-site-key", settings.SiteKey);
+    }
+
+    [Fact]
+    public async Task ARequestWithoutItsStore_GetsThePlatformSettings_WhenNoStoreIsStricter()
+    {
+        _global[General.Mode.Name] = ModuleConstants.Modes.Always;
+
+        var settings = await CreateResolver().ResolveAsync("Store", null);
+
+        Assert.Equal(ModuleConstants.Modes.Always, settings.Mode);
+        Assert.Null(settings.StoreId);
+        Assert.Equal("global-site-key", settings.SiteKey);
+    }
+
+    private readonly List<string> _requestedStores = [];
+
     private CaptchaSettingsResolver CreateResolver()
     {
         var manager = new Mock<ISettingsManager>();
         manager.Setup(x => x.GetObjectSettingsAsync(It.IsAny<IEnumerable<string>>(), It.IsAny<string>(), It.IsAny<string>()))
             .ReturnsAsync((IEnumerable<string> names, string type, string id) =>
             {
-                var values = type == null ? _global : _stores.GetValueOrDefault(id) ?? [];
+                if (type != null)
+                {
+                    _requestedStores.Add(id);
+                }
+
+                var values = type == null ? _global : _stores.GetValueOrDefault(id ?? string.Empty) ?? [];
                 return names.Select(name =>
                 {
                     var descriptor = ModuleConstants.Settings.AllSettings.First(x => x.Name == name);
@@ -124,6 +167,9 @@ public class CaptchaSettingsResolverTests
                 }).ToList();
             });
 
-        return new CaptchaSettingsResolver(manager.Object);
+        var lookup = new Mock<ICaptchaStoreLookup>();
+        lookup.Setup(x => x.GetRememberedStoresAsync()).ReturnsAsync(() => _stores.Keys.ToList());
+
+        return new CaptchaSettingsResolver(manager.Object, lookup.Object);
     }
 }

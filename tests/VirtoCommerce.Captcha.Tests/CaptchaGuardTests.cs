@@ -37,13 +37,101 @@ public class CaptchaGuardTests
     }
 
     [Fact]
-    public async Task UnprotectedOperation_IsNotAsked()
+    public async Task AnyMarkedOperation_IsProtected_UnlessAnAdministratorExcludesIt()
     {
         var fixture = new GuardFixture();
+        var request = new CaptchaRequest { Operation = "operation-of-another-module" };
 
-        var result = await fixture.CreateGuard().CheckAsync(new CaptchaRequest { Operation = "addItem" }, TestContext.Current.CancellationToken);
+        Assert.Equal(CaptchaCheckStatus.Required, (await fixture.CreateGuard().CheckAsync(request, TestContext.Current.CancellationToken)).Status);
 
-        Assert.Equal(CaptchaCheckStatus.NotRequired, result.Status);
+        fixture.Settings.ExcludedOperations.Add("Operation-Of-Another-Module");
+        Assert.Equal(CaptchaCheckStatus.NotRequired, (await fixture.CreateGuard().CheckAsync(request, TestContext.Current.CancellationToken)).Status);
+    }
+
+    [Fact]
+    public async Task Adaptive_OneAddress_CannotTurnTheCaptchaOnForEveryone()
+    {
+        var fixture = new GuardFixture();
+        fixture.Settings.Mode = ModuleConstants.Modes.Adaptive;
+        fixture.Settings.Adaptive.RequestsPerIp = 2;
+        fixture.Settings.Adaptive.RequestsPerOperationPerHour = 5;
+        var guard = fixture.CreateGuard();
+
+        for (var i = 0; i < 50; i++)
+        {
+            await guard.CheckAsync(Registration($"robot-{i}@example.com"), TestContext.Current.CancellationToken);
+        }
+
+        Assert.Equal(2, await fixture.Counters.GetAsync(CaptchaCounterKeys.RequestsPerOperation("requestRegistration")));
+        Assert.Equal(CaptchaCheckStatus.NotRequired, await CheckFromAsync(fixture, guard, Registration("buyer@example.com"), "198.51.100.1"));
+    }
+
+    [Fact]
+    public async Task Adaptive_ABurstFromManyAddresses_NeedsACaptcha_ButSignInsAreNotCountedAsABurst()
+    {
+        var fixture = new GuardFixture();
+        fixture.Settings.Mode = ModuleConstants.Modes.Adaptive;
+        fixture.Settings.Adaptive.RequestsPerOperationPerHour = 5;
+        var guard = fixture.CreateGuard();
+
+        for (var i = 1; i <= 5; i++)
+        {
+            Assert.Equal(CaptchaCheckStatus.NotRequired, await CheckFromAsync(fixture, guard, Registration($"buyer-{i}@example.com"), $"198.51.100.{i}"));
+            await CheckFromAsync(fixture, guard, new CaptchaRequest { Operation = "sign-in:password", Subject = $"buyer-{i}" }, $"198.51.100.{i}");
+        }
+
+        Assert.Equal(CaptchaCheckStatus.Required, await CheckFromAsync(fixture, guard, Registration("buyer-6@example.com"), "198.51.100.6"));
+        Assert.Equal(CaptchaCheckStatus.NotRequired, await CheckFromAsync(fixture, guard, new CaptchaRequest { Operation = "sign-in:password", Subject = "buyer-6" }, "198.51.100.7"));
+    }
+
+    [Fact]
+    public async Task AFlood_WritesOneLogRecord_WithTheValueAndTheLimitOfTheSignal()
+    {
+        var fixture = new GuardFixture();
+        fixture.Settings.Mode = ModuleConstants.Modes.Report;
+        fixture.Settings.Adaptive.MessagesPerAddress = 1;
+        var guard = fixture.CreateGuard();
+
+        for (var i = 0; i < 20; i++)
+        {
+            await guard.CheckAsync(Registration(), TestContext.Current.CancellationToken);
+        }
+
+        var record = Assert.Single(fixture.Logger.Records);
+        Assert.Equal(CaptchaDecisionLog.EventIds.WouldRequire, record.Id);
+        Assert.Contains("messages-per-address 2/1", record.Message);
+        Assert.DoesNotContain("buyer@example.com", record.Message);
+        // The caller chose this store id, and the settings do not know it
+        Assert.DoesNotContain("B2B-store", record.Message);
+    }
+
+    [Theory]
+    [InlineData("shop.example", CaptchaCheckStatus.Passed)]
+    [InlineData("SHOP.example", CaptchaCheckStatus.Passed)]
+    [InlineData("evil.example", CaptchaCheckStatus.Invalid)]
+    public async Task ATokenSolvedOnAnotherHost_IsRefused_WhenHostsAreListed(string hostname, CaptchaCheckStatus expected)
+    {
+        var fixture = new GuardFixture();
+        fixture.Options.AllowedHostnames.Add("shop.example");
+        var provider = new Mock<ICaptchaProvider>();
+        provider.SetupGet(x => x.Name).Returns("Custom");
+        provider.Setup(x => x.GetSiteKey(It.IsAny<string>(), It.IsAny<string>())).Returns("custom-key");
+        provider.Setup(x => x.VerifyAsync(It.IsAny<CaptchaVerificationRequest>(), It.IsAny<System.Threading.CancellationToken>()))
+            .ReturnsAsync(new CaptchaVerification { Success = true, Hostname = hostname });
+        fixture.Providers.Add(provider.Object);
+        fixture.Settings.Provider = "Custom";
+        fixture.WithToken("token-1");
+
+        var result = await fixture.CreateGuard().CheckAsync(Registration(), TestContext.Current.CancellationToken);
+
+        Assert.Equal(expected, result.Status);
+        Assert.Equal("custom-key", result.SiteKey);
+    }
+
+    private static async Task<CaptchaCheckStatus> CheckFromAsync(GuardFixture fixture, CaptchaGuard guard, CaptchaRequest request, string ip)
+    {
+        fixture.HttpContext.Connection.RemoteIpAddress = System.Net.IPAddress.Parse(ip);
+        return (await guard.CheckAsync(request, TestContext.Current.CancellationToken)).Status;
     }
 
     [Fact]
@@ -229,6 +317,8 @@ public class CaptchaGuardTests
         fixture.Options.Turnstile.SecretKey = "real-secret";
         var provider = new Mock<ICaptchaProvider>();
         provider.SetupGet(x => x.Name).Returns(ModuleConstants.Providers.Turnstile);
+        provider.SetupGet(x => x.IsActionRequired).Returns(true);
+        provider.Setup(x => x.GetSecretKey(null)).Returns("real-secret");
         provider.Setup(x => x.VerifyAsync(It.IsAny<CaptchaVerificationRequest>(), It.IsAny<System.Threading.CancellationToken>()))
             .ReturnsAsync(new CaptchaVerification { Success = true, Action = null });
         fixture.Providers.Add(provider.Object);

@@ -50,11 +50,14 @@ public class Module : IModule, IHasConfiguration, IHasHostEnvironment
         // Shared counters when the platform runs with Redis, so a limit holds across instances
         serviceCollection.AddSingleton<ICaptchaCounterStore>(provider =>
             provider.GetService<IConnectionMultiplexer>() is { } redis
-                ? new RedisCaptchaCounterStore(redis)
+                ? new ResilientCaptchaCounterStore(
+                    new RedisCaptchaCounterStore(redis, provider.GetRequiredService<IOptions<CaptchaOptions>>()),
+                    provider.GetRequiredService<MemoryCaptchaCounterStore>(),
+                    provider.GetRequiredService<TimeProvider>(),
+                    provider.GetRequiredService<CaptchaDecisionLog>())
                 : provider.GetRequiredService<MemoryCaptchaCounterStore>());
 
-        serviceCollection.AddSingleton<CaptchaSettingsResolver>();
-        serviceCollection.AddSingleton<ICaptchaSettingsResolver>(provider => provider.GetRequiredService<CaptchaSettingsResolver>());
+        serviceCollection.AddSingleton<ICaptchaSettingsResolver, CaptchaSettingsResolver>();
         serviceCollection.AddSingleton<ICaptchaStoreLookup, CaptchaStoreLookup>();
         serviceCollection.AddSingleton<CaptchaReadinessChecker>();
         serviceCollection.AddSingleton<IAdaptiveCaptchaPolicy, AdaptiveCaptchaPolicy>();
@@ -125,12 +128,16 @@ public class Module : IModule, IHasConfiguration, IHasHostEnvironment
             logger.LogInformation("Captcha counts adaptive signals in memory. With several platform instances, configure Redis so the limits are shared.");
         }
 
-        CheckForwardedHeaders(logger);
+        CheckForwardedHeaders(logger, isDevelopment);
 
         if (options.Enabled)
         {
             // Settings are read asynchronously, so the check runs once the platform has started
-            serviceProvider.GetRequiredService<IHostApplicationLifetime>().ApplicationStarted.Register(() => _ = CheckReadinessAsync(serviceProvider, logger));
+            serviceProvider.GetRequiredService<IHostApplicationLifetime>().ApplicationStarted.Register(() =>
+            {
+                _ = CheckReadinessAsync(serviceProvider, logger);
+                _ = CheckRedisAsync(serviceProvider, logger);
+            });
         }
     }
 
@@ -154,10 +161,38 @@ public class Module : IModule, IHasConfiguration, IHasHostEnvironment
         }
     }
 
-    private void CheckForwardedHeaders(ILogger logger)
+    private static async Task CheckRedisAsync(IServiceProvider serviceProvider, ILogger logger)
     {
-        if (string.Equals(Environment.GetEnvironmentVariable("ASPNETCORE_FORWARDEDHEADERS_ENABLED"), "true", StringComparison.OrdinalIgnoreCase) &&
-            !HasValue("ForwardedHeaders:KnownProxies") &&
+        if (serviceProvider.GetService<IConnectionMultiplexer>() is not { } redis)
+        {
+            return;
+        }
+
+        try
+        {
+            await new RedisCaptchaCounterStore(redis, serviceProvider.GetRequiredService<IOptions<CaptchaOptions>>()).EnsureSupportedAsync();
+        }
+        catch (NotSupportedException)
+        {
+            logger.LogError("Captcha needs Redis {Version} or newer for shared counters. With this Redis each platform instance counts in its own memory, so the limits work per instance.", RedisCaptchaCounterStore.MinRedisVersion);
+        }
+        catch (Exception ex)
+        {
+            logger.LogError(ex, "Captcha could not reach Redis at startup. Until it answers, each platform instance counts in its own memory.");
+        }
+    }
+
+    private void CheckForwardedHeaders(ILogger logger, bool isDevelopment)
+    {
+        if (!string.Equals(Environment.GetEnvironmentVariable("ASPNETCORE_FORWARDEDHEADERS_ENABLED"), "true", StringComparison.OrdinalIgnoreCase))
+        {
+            if (!isDevelopment)
+            {
+                logger.LogWarning("Forwarded headers are off (ASPNETCORE_FORWARDEDHEADERS_ENABLED). If the platform runs behind a proxy, all visitors share the proxy's address " +
+                    "and its captcha limits: a few robots turn the captcha on for everyone. Ignore this without a proxy.");
+            }
+        }
+        else if (!HasValue("ForwardedHeaders:KnownProxies") &&
             !HasValue("ForwardedHeaders:KnownIPNetworks"))
         {
             logger.LogWarning("Forwarded headers are trusted from any address (ForwardedHeaders:KnownProxies and KnownIPNetworks are empty). " +

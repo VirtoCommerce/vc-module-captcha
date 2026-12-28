@@ -1,6 +1,9 @@
+using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Net.Http;
 using System.Threading.Tasks;
+using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using Moq;
 using VirtoCommerce.Captcha.Core;
@@ -125,13 +128,17 @@ public class CaptchaSettingsChangeHandlerTests
     {
         SetReadyTurnstile();
 
-        var message = await GetRefusalAsync(ForStore("B2B-store", Store.Provider, Providers.HCaptcha));
+        // The platform's site key belongs to Turnstile, so the store needs one of its own
+        Assert.Contains("site key", await GetRefusalAsync(ForStore("B2B-store", Store.Provider, Providers.HCaptcha)));
+
+        var message = await GetRefusalAsync(ForStore("B2B-store", Store.Provider, Providers.HCaptcha), ForStore("B2B-store", Store.SiteKey, "store-key"));
         Assert.Contains("\"B2B-store\"", message);
         Assert.Contains("Captcha:HCaptcha:SecretKey", message);
 
-        _options.Stores["B2B-store"] = new() { [Providers.HCaptcha] = new CaptchaProviderOptions { SecretKey = Secret } };
-        Assert.Null(await GetRefusalAsync(ForStore("B2B-store", Store.Provider, Providers.HCaptcha)));
-        Assert.NotNull(await GetRefusalAsync(ForStore("Electronics", Store.Provider, Providers.HCaptcha)));
+        // The names come from the application settings, where the case does not matter
+        _options.Stores["b2b-STORE"] = new() { ["hcaptcha"] = new CaptchaProviderOptions { SecretKey = Secret } };
+        Assert.Null(await GetRefusalAsync(ForStore("B2B-store", Store.Provider, Providers.HCaptcha), ForStore("B2B-store", Store.SiteKey, "store-key")));
+        Assert.NotNull(await GetRefusalAsync(ForStore("Electronics", Store.Provider, Providers.HCaptcha), ForStore("Electronics", Store.SiteKey, "store-key")));
     }
 
     [Fact]
@@ -178,6 +185,21 @@ public class CaptchaSettingsChangeHandlerTests
         Assert.Equal(2, problems.Count);
         Assert.Contains("Turnstile", problems[0]);
         Assert.Contains("\"B2B-store\"", problems[1]);
+    }
+
+    [Fact]
+    public async Task DeletingAStore_IsNotRefused_WhenThePlatformSettingsDoNotWork()
+    {
+        // The secret has gone from the application settings since captcha was turned on
+        _global[General.Mode.Name] = Modes.Always;
+        _global[General.SiteKey.Name] = "key";
+        _stores["B2B-store"] = new() { [Store.Provider.Name] = Providers.Simulator, [Store.Mode.Name] = Modes.Always };
+        _options.Simulator.Enabled = true;
+
+        Assert.Null(await GetRefusalAsync(RemovedFromStore(Store.Provider), RemovedFromStore(Store.Mode)));
+
+        static GenericChangedEntry<ObjectSettingEntry> RemovedFromStore(SettingDescriptor setting) =>
+            new(new ObjectSettingEntry(setting) { Value = "old", ObjectType = StoreSettingsType, ObjectId = "B2B-store" }, EntryState.Deleted);
     }
 
     [Fact]
@@ -228,7 +250,16 @@ public class CaptchaSettingsChangeHandlerTests
         var lookup = new Mock<ICaptchaStoreLookup>();
         lookup.Setup(x => x.GetStoresWithOwnSettingsAsync()).ReturnsAsync(() => _stores.Keys.ToList());
 
-        var providers = Providers.All.Select(name => Mock.Of<ICaptchaProvider>(x => x.Name == name));
-        return new CaptchaReadinessChecker(new CaptchaSettingsResolver(manager.Object), lookup.Object, providers, Options.Create(_options));
+        var options = Options.Create(_options);
+        var http = Mock.Of<IHttpClientFactory>();
+        ICaptchaProvider[] providers =
+        [
+            new TurnstileCaptchaProvider(http, options, NullLogger<TurnstileCaptchaProvider>.Instance),
+            new ReCaptchaV3CaptchaProvider(http, options, NullLogger<ReCaptchaV3CaptchaProvider>.Instance),
+            new HCaptchaCaptchaProvider(http, options, NullLogger<HCaptchaCaptchaProvider>.Instance),
+            new AltchaCaptchaProvider(options, TimeProvider.System, NullLogger<AltchaCaptchaProvider>.Instance),
+            new SimulatorCaptchaProvider(options),
+        ];
+        return new CaptchaReadinessChecker(new CaptchaSettingsResolver(manager.Object, lookup.Object), lookup.Object, providers);
     }
 }

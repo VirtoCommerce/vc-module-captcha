@@ -9,7 +9,6 @@ using Microsoft.Extensions.Options;
 using VirtoCommerce.Captcha.Core;
 using VirtoCommerce.Captcha.Core.Models;
 using VirtoCommerce.Captcha.Core.Services;
-using VirtoCommerce.Captcha.Data.Providers;
 using VirtoCommerce.Platform.Core.Security;
 using VirtoCommerce.Platform.Core.Security.Captcha;
 
@@ -88,7 +87,7 @@ public class CaptchaGuard(
     {
         return !string.IsNullOrEmpty(settings.Mode) &&
                !settings.Mode.EqualsMode(ModuleConstants.Modes.Off) &&
-               settings.ProtectedOperations.Contains(request.Operation);
+               !settings.ExcludedOperations.Contains(request.Operation);
     }
 
     private static bool CanBypass(ClaimsPrincipal user)
@@ -115,11 +114,11 @@ public class CaptchaGuard(
         var result = new CaptchaCheckResult
         {
             Provider = settings.Provider,
-            SiteKey = GetSiteKey(request, settings),
+            SiteKey = tokenVerifier.GetSiteKey(settings),
             Action = ToProviderAction(request.Operation),
         };
 
-        var token = GetToken(request);
+        var token = await GetTokenAsync(request, cancellationToken);
         if (string.IsNullOrEmpty(token))
         {
             result.Status = CaptchaCheckStatus.Required;
@@ -129,7 +128,7 @@ public class CaptchaGuard(
 
         try
         {
-            (result.Status, result.Message) = await tokenVerifier.VerifyAsync(request, settings, new CaptchaVerificationRequest
+            (result.Status, result.Message) = await tokenVerifier.VerifyAsync(settings, new CaptchaVerificationRequest
             {
                 Token = token,
                 SiteKey = result.SiteKey,
@@ -151,19 +150,21 @@ public class CaptchaGuard(
         return result;
     }
 
-    private string GetSiteKey(CaptchaRequest request, CaptchaSettings settings)
+    private async Task<string> GetTokenAsync(CaptchaRequest request, CancellationToken cancellationToken)
     {
-        return settings.Provider switch
+        if (!string.IsNullOrWhiteSpace(request.Token))
         {
-            ModuleConstants.Providers.Simulator => SimulatorCaptchaProvider.SiteKey,
-            ModuleConstants.Providers.Altcha => AltchaSiteKey.Create(options.Value, request.ScopeType, request.ScopeId),
-            _ => settings.SiteKey,
-        };
-    }
+            return request.Token.Trim();
+        }
 
-    private string GetToken(CaptchaRequest request)
-    {
-        return string.IsNullOrWhiteSpace(request.Token) ? httpContextAccessor.HttpContext?.Request.GetCaptchaToken() : request.Token.Trim();
+        var httpRequest = httpContextAccessor.HttpContext?.Request;
+        if (httpRequest?.HasFormContentType == true)
+        {
+            // Read here without blocking a thread; the platform's helper then finds the form ready
+            await httpRequest.ReadFormAsync(cancellationToken);
+        }
+
+        return httpRequest.GetCaptchaToken();
     }
 
     /// <summary>

@@ -19,8 +19,10 @@ public class AdaptiveCaptchaPolicy(ICaptchaCounterStore counters) : IAdaptiveCap
     public const string FailedSignInsTotalSignal = "failed-sign-ins-total";
     public const string RequestsPerIpSignal = "requests-per-ip";
     public const string MessagesPerAddressSignal = "messages-per-address";
-    public const string RequestsPerScopeSignal = "requests-per-scope";
+    public const string RequestsPerOperationSignal = "requests-per-operation";
     public const string InvalidTokenSignal = "recent-invalid-token";
+
+    private static readonly TimeSpan _operationWindow = TimeSpan.FromHours(1);
 
     public async Task<IList<string>> EvaluateAsync(CaptchaRequest request, string clientIp, AdaptiveCaptchaSettings settings)
     {
@@ -38,15 +40,13 @@ public class AdaptiveCaptchaPolicy(ICaptchaCounterStore counters) : IAdaptiveCap
         }
 
         // One password tried on many accounts from many addresses stays under both limits above
-        if (isSignIn && await counters.GetAsync(CaptchaCounterKeys.FailedSignInsTotal) >= settings.FailedSignInsTotal)
+        if (isSignIn)
         {
-            signals.Add(FailedSignInsTotalSignal);
+            await AddIfReachedAsync(signals, FailedSignInsTotalSignal, CaptchaCounterKeys.FailedSignInsTotal, settings.FailedSignInsTotal);
         }
-
-        var scopeRequests = await counters.IncrementAsync(CaptchaCounterKeys.RequestsPerOperation(request.Operation), TimeSpan.FromHours(1));
-        if (scopeRequests > settings.RequestsPerOperationPerHour)
+        else
         {
-            signals.Add(RequestsPerScopeSignal);
+            await AddOperationSignalAsync(signals, request.Operation, clientIp, settings);
         }
 
         return signals;
@@ -64,7 +64,7 @@ public class AdaptiveCaptchaPolicy(ICaptchaCounterStore counters) : IAdaptiveCap
         var requests = await counters.IncrementAsync(CaptchaCounterKeys.RequestsPerIp(clientIp), settings.Window);
         if (requests > settings.RequestsPerIp)
         {
-            signals.Add(RequestsPerIpSignal);
+            signals.Add(Describe(RequestsPerIpSignal, requests, settings.RequestsPerIp));
         }
 
         if (await counters.GetAsync(CaptchaCounterKeys.InvalidTokenFromIp(clientIp)) > 0)
@@ -72,9 +72,9 @@ public class AdaptiveCaptchaPolicy(ICaptchaCounterStore counters) : IAdaptiveCap
             signals.Add(InvalidTokenSignal);
         }
 
-        if (isSignIn && await counters.GetAsync(CaptchaCounterKeys.FailedSignInsPerIp(clientIp)) >= settings.FailedSignInsPerIp)
+        if (isSignIn)
         {
-            signals.Add(FailedSignInsPerIpSignal);
+            await AddIfReachedAsync(signals, FailedSignInsPerIpSignal, CaptchaCounterKeys.FailedSignInsPerIp(clientIp), settings.FailedSignInsPerIp);
         }
     }
 
@@ -83,11 +83,7 @@ public class AdaptiveCaptchaPolicy(ICaptchaCounterStore counters) : IAdaptiveCap
         if (isSignIn)
         {
             // Failures are counted by the sign-in event handler; a success resets the count
-            if (await counters.GetAsync(CaptchaCounterKeys.FailedSignInsPerAccount(request.Subject)) >= settings.FailedSignInsPerAccount)
-            {
-                signals.Add(FailedSignInsPerAccountSignal);
-            }
-
+            await AddIfReachedAsync(signals, FailedSignInsPerAccountSignal, CaptchaCounterKeys.FailedSignInsPerAccount(request.Subject), settings.FailedSignInsPerAccount);
             return;
         }
 
@@ -95,7 +91,38 @@ public class AdaptiveCaptchaPolicy(ICaptchaCounterStore counters) : IAdaptiveCap
         var messages = await counters.IncrementAsync(CaptchaCounterKeys.MessagesPerAddress(request.Operation, request.Subject), settings.Window);
         if (messages > settings.MessagesPerAddress)
         {
-            signals.Add(MessagesPerAddressSignal);
+            signals.Add(Describe(MessagesPerAddressSignal, messages, settings.MessagesPerAddress));
         }
     }
+
+    /// <summary>
+    /// A burst of one operation from many addresses. Sign-ins are left out: an ordinary busy hour has many, and their failures are counted instead.
+    /// Requests that need a captcha anyway, and those beyond the share of one address, do not add to the count,
+    /// so a single client cannot turn the captcha on for everyone.
+    /// </summary>
+    private async Task AddOperationSignalAsync(List<string> signals, string operation, string clientIp, AdaptiveCaptchaSettings settings)
+    {
+        var key = CaptchaCounterKeys.RequestsPerOperation(operation);
+        // Requests without an address share one counter, like any single address
+        var isCounted = signals.Count == 0 &&
+                        await counters.IncrementAsync(CaptchaCounterKeys.RequestsPerOperationFromIp(operation, clientIp), _operationWindow) <= settings.RequestsPerIp;
+
+        var requests = isCounted ? await counters.IncrementAsync(key, _operationWindow) : await counters.GetAsync(key) + 1;
+        if (requests > settings.RequestsPerOperationPerHour)
+        {
+            signals.Add(Describe(RequestsPerOperationSignal, requests, settings.RequestsPerOperationPerHour));
+        }
+    }
+
+    private async Task AddIfReachedAsync(List<string> signals, string signal, string key, int limit)
+    {
+        var value = await counters.GetAsync(key);
+        if (value >= limit)
+        {
+            signals.Add(Describe(signal, value, limit));
+        }
+    }
+
+    // The value next to its limit is what an administrator tunes the thresholds by
+    private static string Describe(string signal, long value, int limit) => $"{signal} {value}/{limit}";
 }

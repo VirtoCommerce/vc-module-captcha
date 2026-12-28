@@ -1,7 +1,6 @@
 using System;
 using System.Threading.Tasks;
 using Microsoft.AspNetCore.Http;
-using Microsoft.AspNetCore.Identity;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using Moq;
@@ -10,7 +9,6 @@ using VirtoCommerce.Captcha.Core.Models;
 using VirtoCommerce.Captcha.Core.Services;
 using VirtoCommerce.Captcha.Data.Handlers;
 using VirtoCommerce.Captcha.Data.Services;
-using VirtoCommerce.Platform.Core.Security;
 using VirtoCommerce.Platform.Core.Security.Captcha;
 using VirtoCommerce.Platform.Core.Security.SignInLog;
 using Xunit;
@@ -20,7 +18,6 @@ namespace VirtoCommerce.Captcha.Tests;
 public class SignInAttemptCaptchaHandlerTests
 {
     private readonly Mock<ICaptchaStoreLookup> _stores = new();
-    private readonly Mock<UserManager<ApplicationUser>> _users = new(Mock.Of<IUserStore<ApplicationUser>>(), null, null, null, null, null, null, null, null);
 
     [Fact]
     public async Task FailedSignIns_MakeTheNextSignInAskForCaptcha_AndASuccessClearsThem()
@@ -81,6 +78,7 @@ public class SignInAttemptCaptchaHandlerTests
         var handler = new SignInAttemptCaptchaHandler(CreateCounter(counters.Object), resolver.Object, _stores.Object, new ClientIpResolver(), new HttpContextAccessor(), Options.Create(new CaptchaOptions()), NullLogger<SignInAttemptCaptchaHandler>.Instance);
 
         await handler.Handle(new UserSignInAttemptEvent { UserName = "buyer", Succeeded = false });
+        await handler.Handle(new UserSignInAttemptEvent { UserName = "buyer", Succeeded = true });
 
         Assert.Empty(counters.Invocations);
     }
@@ -134,25 +132,45 @@ public class SignInAttemptCaptchaHandlerTests
     }
 
     [Fact]
-    public async Task FailuresByLoginAndByEmail_CountForTheSameAccount_AndASuccessClearsBoth()
+    public async Task FailuresAreCountedByTheTypedName_SoTheCaptchaDoesNotTellWhichNamesBelongToAnAccount()
     {
-        var fixture = new GuardFixture();
-        fixture.Settings.Mode = ModuleConstants.Modes.Adaptive;
-        fixture.Settings.Adaptive.FailedSignInsPerAccount = 3;
-        _users.Setup(x => x.FindByIdAsync("user-1")).ReturnsAsync(new ApplicationUser { Id = "user-1", UserName = "buyer", Email = "buyer@example.com" });
+        var fixture = AdaptiveFixture();
+        fixture.Settings.Adaptive.FailedSignInsPerAccount = 2;
         var handler = CreateHandler(fixture);
 
-        await handler.Handle(new UserSignInAttemptEvent { UserName = "buyer", UserId = "user-1", Succeeded = false });
-        await handler.Handle(new UserSignInAttemptEvent { UserName = "Buyer@Example.com", UserId = "user-1", Succeeded = false });
-        await handler.Handle(new UserSignInAttemptEvent { UserName = "buyer", UserId = "user-1", Succeeded = false });
+        await handler.Handle(new UserSignInAttemptEvent { UserName = "buyer@example.com", UserId = "user-1", Succeeded = false });
+        await handler.Handle(new UserSignInAttemptEvent { UserName = "buyer@example.com", UserId = "user-1", Succeeded = false });
 
-        Assert.Equal(CaptchaCheckStatus.Required, await SignInStatusAsync(fixture, "buyer"));
-        Assert.Equal(CaptchaCheckStatus.Required, await SignInStatusAsync(fixture, "buyer@example.com"));
-
-        await handler.Handle(new UserSignInAttemptEvent { UserName = "buyer", UserId = "user-1", Succeeded = true });
-
+        Assert.Equal(CaptchaCheckStatus.Required, await SignInStatusAsync(fixture, "Buyer@Example.com"));
         Assert.Equal(CaptchaCheckStatus.NotRequired, await SignInStatusAsync(fixture, "buyer"));
-        Assert.Equal(CaptchaCheckStatus.NotRequired, await SignInStatusAsync(fixture, "buyer@example.com"));
+    }
+
+    [Theory]
+    [InlineData(SignInFailureReason.RequiresTwoFactor, 0)]
+    // The caller sees only "failed" for these, so the captcha must not tell them apart from a wrong password
+    [InlineData(SignInFailureReason.InvalidPassword, 1)]
+    [InlineData(SignInFailureReason.UserNotFound, 1)]
+    [InlineData(SignInFailureReason.TwoFactorUnavailable, 1)]
+    [InlineData(SignInFailureReason.PasswordLoginDisabled, 1)]
+    public async Task OnlyTheFirstStepOfATwoFactorSignIn_IsNotAFailure(string reason, long expected)
+    {
+        var fixture = AdaptiveFixture();
+
+        await CreateHandler(fixture).Handle(new UserSignInAttemptEvent { UserName = "buyer", Succeeded = false, FailureReason = reason });
+
+        Assert.Equal(expected, await fixture.Counters.GetAsync(CaptchaCounterKeys.FailedSignInsPerAccount("buyer")));
+    }
+
+    [Fact]
+    public async Task ASignOut_DoesNotClearTheFailures()
+    {
+        var fixture = AdaptiveFixture();
+        var handler = CreateHandler(fixture);
+        await handler.Handle(new UserSignInAttemptEvent { UserName = "buyer", Succeeded = false });
+
+        await handler.Handle(new UserSignInAttemptEvent { UserName = "buyer", Succeeded = true, SignInType = SignInType.Logout });
+
+        Assert.Equal(1, await fixture.Counters.GetAsync(CaptchaCounterKeys.FailedSignInsPerAccount("buyer")));
     }
 
     private static async Task<CaptchaCheckStatus> SignInStatusAsync(GuardFixture fixture, string userName)
@@ -161,7 +179,7 @@ public class SignInAttemptCaptchaHandlerTests
         return (await fixture.CreateGuard().CheckAsync(request, TestContext.Current.CancellationToken)).Status;
     }
 
-    private SignInFailureCounter CreateCounter(ICaptchaCounterStore counters) => new(counters, () => _users.Object);
+    private SignInFailureCounter CreateCounter(ICaptchaCounterStore counters) => new(counters);
 
     private static GuardFixture AdaptiveFixture()
     {

@@ -72,6 +72,20 @@ public class SiteverifyCaptchaProviderTests
     }
 
     [Fact]
+    public async Task AnEndlessToken_IsRefused_WithoutCallingTheProvider()
+    {
+        var handler = new StubHandler(HttpStatusCode.OK, """{"success":true}""");
+        var request = Request();
+        request.Token = new string('x', 10_001);
+
+        var result = await CreateTurnstile(handler).VerifyAsync(request, TestContext.Current.CancellationToken);
+
+        Assert.False(result.Success);
+        Assert.False(result.Unavailable);
+        Assert.Null(handler.Body);
+    }
+
+    [Fact]
     public async Task HCaptcha_SendsTheSiteKey()
     {
         var handler = new StubHandler(HttpStatusCode.OK, """{"success":true}""");

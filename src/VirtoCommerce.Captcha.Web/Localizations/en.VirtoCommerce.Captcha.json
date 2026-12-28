@@ -34,9 +34,9 @@
         "title": "Minimum score",
         "description": "reCAPTCHA v3 only: tokens scored lower (0.0 bot - 1.0 human) are refused. 0.5 is Google's recommended start."
       },
-      "ProtectedOperations": {
-        "title": "Protected operations",
-        "description": "Operations that ask for a captcha, separated by commas: sign-in:<grant type> for /connect/token, sign-in:back-office, request-otp-code, request-password-reset, and GraphQL fields such as requestRegistration, sendPasswordResetEmail, sendVerifyEmail."
+      "ExcludedOperations": {
+        "title": "Operations without captcha",
+        "description": "Every operation the code marks is protected. List here the ones that must run without a captcha, separated by commas: sign-in:password, sign-in:otp_email, sign-in:back-office, request-otp-code, request-password-reset, requestRegistration, sendPasswordResetEmail, sendVerifyEmail, or an operation of your own module."
       },
       "Adaptive": {
         "WindowMinutes": {
@@ -45,7 +45,7 @@
         },
         "FailedSignInsPerAccount": {
           "title": "Failed sign-ins per account",
-          "description": "After this many failed sign-ins to one account in the window, the next sign-in to it needs a captcha."
+          "description": "After this many failed sign-ins with one login or e-mail in the window, the next sign-in with it needs a captcha."
         },
         "FailedSignInsPerIp": {
           "title": "Failed sign-ins per IP address",
@@ -61,7 +61,7 @@
         },
         "RequestsPerIp": {
           "title": "Protected requests per IP address",
-          "description": "More protected requests than this from one address in the window need a captcha."
+          "description": "More protected requests than this from one address in the window need a captcha. Also the most that one address adds to the hourly count of an operation."
         },
         "MessagesPerAddress": {
           "title": "E-mails per address",
@@ -69,7 +69,7 @@
         },
         "RequestsPerOperationPerHour": {
           "title": "Requests per operation per hour",
-          "description": "When one operation (for example registration) goes over this in an hour across all stores, everyone needs a captcha for it until the hour ends."
+          "description": "When one operation (for example registration) goes over this in an hour across all stores, everyone needs a captcha for it until the hour ends. Sign-ins are not counted here."
         }
       },
       "Store": {
@@ -96,7 +96,7 @@
         },
         "SiteKey": {
           "title": "Captcha site key",
-          "description": "Empty takes the platform setting."
+          "description": "Empty takes the platform setting when the store uses the platform's provider. With another provider the store needs a site key of its own."
         }
       }
     }
